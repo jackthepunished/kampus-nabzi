@@ -402,7 +402,9 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
   // Does the slow part of planWeek ahead of time, one event per step
   const prepareWeek = function* (list, from, days = 7, sc = {}) { for (const e of list) { slotsFor(eventOf(e), from, days, sc); yield; } };
   // old = { id: { date, h, v } }: the plan so far. It stays unless a new one is clearly better, so that adding or pinning one event does not move all the others
-  const planWeek = (list, from, days = 7, sc = {}, old = null) => {
+  const planWeek = (...a) => { const g = weekSteps(...a); let x; do x = g.next(); while (!x.done); return x.value; };
+  // The same in steps, so that a page can keep working: yields nothing, returns the week
+  const weekSteps = function* (list, from, days = 7, sc = {}, old = null) {
     const ev = list.map(e => { const o = eventOf(e); return { o, aims: aims(o), slots: slotsFor(o, from, days, sc) }; }), n = ev.length;
     const { rate, sameHall, raw, people } = crowd(ev, from);
     const report = (sel, i) => {
@@ -428,9 +430,9 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
       return false;
     };
     const r = rng(from + n), tries = [improve([...solo])];
-    for (let k = 0; k < 60; k++) { const sel = ev.map(() => null); for (const [, i] of ev.map((_, i) => [r() + pinned(i), i]).sort((a, b) => a[0] - b[0])) settle(sel, i); tries.push(improve(sel)); }   // other starting points, so that one early choice does not decide the week
+    for (let k = 0; k < 60; k++) { const sel = ev.map(() => null); for (const [, i] of ev.map((_, i) => [r() + pinned(i), i]).sort((a, b) => a[0] - b[0])) settle(sel, i); tries.push(improve(sel)); yield; }   // other starting points, so that one early choice does not decide the week
     let best = [...solo]; tries.sort((a, b) => value(b) - value(a));
-    for (const sel of tries.slice(0, 6)) for (let k = 0; k < 5 && push(sel); k++) improve(sel);
+    for (const sel of tries.slice(0, 6)) { for (let k = 0; k < 5 && push(sel); k++) improve(sel); yield; }
     for (const sel of tries) if (fair(sel) && value(sel) > value(best) + 1e-6) best = sel;
     if (old) {
       const sel = ev.map(() => null), at = (e, q) => q && e.slots.find(s => s.date === q.date && s.h === q.h && s.v.id === q.v) || null;
@@ -850,6 +852,46 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     }
   };
 
+  // Would another length of one event bring the whole shared week more people? W = a result of planWeek. Every sensible length of every event is tried while the others stay, and chosen in the worlds that choose.
+  // For the P.hafta most promising events the week is planned again exactly as it would be after the change, and compared with W in the worlds that judge.
+  // Yields all the time; the last value is { kez, tried, now, list }, tried = events with more than one sensible length, now = middle number of people of every event. list = [{ i, id, was, dur, week, rows, gain, ok, go }], best first: week = the new plan, rows = middle number of every event in it,
+  // gain = what the whole week gains, [middle, low, high], ok = worlds in which it gains, go = worth asking the club
+  const weekLengths = function* (W, sc = {}) {
+    const P = M.sure, { kez, sec } = M.sapma, { from, days } = W, n = W.rows.length, cand = [], base = W.rows.map(r => r.joint), put = (i, s) => base.map((q, j) => j === i ? null : q).concat(s), add = (T, sel) => { let t = 0; for (let i = 0; i < sel.length; i++) t += T.people(sel, i); return t; };
+    for (const [i, { o, joint }] of W.rows.entries()) {
+      const prog = P.program[o.cat]; if (!prog || !joint) continue;
+      for (const dur of P.boy) if (dur !== o.dur && dur >= prog.en) { const q = { ...o, dur }, slots = slotsFor(q, from, days, sc); yield; if (slots.length && (!o.fixed || slots.length === 1 && slots[0].date === joint.date && slots[0].h === joint.h && slots[0].v === joint.v)) cand.push({ i, dur, o: q, slots }); }
+    }
+    const out = { kez, tried: new Set(cand.map(c => c.i)).size, now: null, list: [] }; if (!cand.length) return yield out;
+    // the best few places of every length, by today's estimates
+    const old = W.rows.map((r, i) => ({ o: r.o, aims: aims(r.o), slots: [base[i]] }));
+    for (const c of cand) {
+      const T = crowd([...old, { o: c.o, aims: aims(c.o), slots: c.slots }], from), [stay, mine] = [T.ev.slice(0, n).map(e => e.slots[0]), T.ev[n].slots], worth = sel => sel.reduce((t, s, i) => t + (s ? T.people(sel, i) * s.off * s.air : 0), 0);
+      c.pool = mine.map((s, q) => { const sel = stay.map((x, j) => j === c.i ? null : x); if (sel.some(x => x && T.sameHall(x, s))) return null; return [worth([...sel, s]), c.slots[q]]; }).filter(Boolean).sort((a, b) => b[0] - a[0]).slice(0, 6).map(x => x[1]); c.sum = c.pool.map(() => 0); yield;
+    }
+    const all = cand.filter(c => c.pool.length), traffic = trafficOf([...W.rows.flatMap(r => r.joint ? [[r.joint.date, r.o.cat]] : []), ...all.flatMap(c => c.pool.map(s => [s.date, c.o.cat]))], sc); yield;
+    for (let k = 1; k <= sec; k++) {
+      world(kez + k, () => {
+        const cs = {}, at = (o, s) => s && cut(o, cs[s.date] ||= day(s.date, sc), s.h, s.v), T = crowd([...old.map((e, i) => ({ ...e, slots: [at(e.o, base[i])] })), ...all.map(c => ({ o: c.o, aims: aims(c.o), slots: c.pool.map(s => at(c.o, s)) }))], from), stay = T.ev.map((e, i) => i < n ? e.slots[0] : null), now = add(T, stay);
+        all.forEach((c, x) => { const sel = [...stay]; sel[c.i] = null; c.pool.forEach((_, q) => { sel[n + x] = T.ev[n + x].slots[q]; c.sum[q] += (add(T, sel) - now) / sec; }); });
+      }, traffic); yield;
+    }
+    for (const c of all) { c.gain = Math.max(...c.sum); c.s = c.pool[c.sum.indexOf(c.gain)]; }
+    const far = c => Math.abs(c.dur - W.rows[c.i].o.dur), picks = [...new Set(all.map(c => c.i))].map(i => { const l = all.filter(c => c.i === i), top = Math.max(...l.map(c => c.gain)); return l.filter(c => c.gain >= TIE * top).sort((a, b) => far(a) - far(b))[0]; }).filter(c => c && c.gain >= P.enAz).sort((a, b) => b.gain - a.gain).slice(0, P.hafta);
+    const spot = s => ({ date: s.date, h: s.h, v: s.v.id });
+    for (const c of picks) { const keep = {}; W.rows.forEach((r, i) => { const s = i === c.i ? c.s : r.joint; if (s) keep[r.o.id] = spot(s); }); c.week = yield* weekSteps(W.rows.map((r, i) => i === c.i ? c.o : r.o), from, days, sc, keep); yield; }
+    const plans = [W, ...picks.map(c => c.week)], seen = plans.map(() => W.rows.map(() => [])), gain = picks.map(() => []), flowAt = trafficOf(plans.flatMap(p => p.rows.flatMap(r => r.joint ? [[r.joint.date, r.o.cat]] : [])), sc);
+    for (let k = 1; k <= kez; k++) {
+      world(k, () => {
+        const cs = {}, done = {}, at = (o, s) => s && (done[[o.id, o.dur, s.date, s.h, s.v.id]] ||= cut(o, cs[s.date] ||= day(s.date, sc), s.h, s.v)); let now = 0;
+        plans.forEach((p, x) => { const T = crowd(p.rows.map(r => ({ o: r.o, aims: aims(r.o), slots: [at(r.o, r.joint)] })), from), sel = T.ev.map(e => e.slots[0]); let t = 0; for (let i = 0; i < n; i++) { const m = T.people(sel, i); seen[x][i].push(m); t += m; } if (x) gain[x - 1].push(t - now); else now = t; });
+      }, flowAt); yield;
+    }
+    out.now = seen[0].map(a => mid(a, .5));
+    out.list = picks.map((c, x) => { const rows = seen[x + 1].map(a => mid(a, .5)), g = gain[x], was = out.now[c.i], half = mid(g, .5), ok = g.filter(v => v > 0).length; return { i: c.i, id: c.o.id, was: W.rows[c.i].o.dur, dur: c.dur, week: c.week, rows, gain: [half, mid(g, .1), mid(g, .9)], ok, go: ok >= .7 * kez && half >= Math.max(P.enAz, P.fark * was) && rows[c.i] >= was }; }).sort((a, b) => b.go - a.go || b.gain[0] - a.gain[0]);
+    yield out;
+  };
+
   // Who walks past the sites of one day, by half hour and class: t = everybody, w = less those on the way to class, who do not stop. on = the sites on a route, used = walkers of every route
   const passers = (list, sites, on, used) => {
     const S = segs.length, r = {}; for (const i of sites) r[i] = { t: new Float32Array(SLOTS * S), w: new Float32Array(SLOTS * S) };
@@ -1025,5 +1067,5 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
   };
   const interest = (f, cat) => TYPES.reduce((a, t) => a + (f.mix[t] || 0) * M.types[t].ilgi[cat], 0) / 100;
   const campusCount = date => { const c = day(date); return segs.reduce((a, s) => a + s.n, 0) * presence(c); };
-  return { SLOTS, N, X, Y, rng, homeMix, stopSplit, hourOf, slotOf, segs, day, presence, addDays, dayDiff, parse, sunset, flow, trips, attend, heard, announceBy, hourCost, toll, planEvent, planWeek, prepareWeek, planStand, safeStand, betterDay, trustEvent, trustWeek, safeStands, announce, lengths, askFirst, questions, given, certain, madeUp, tellHours, ownDate, trustOwn, pair, second, trustSecond, backup, world, grow, interest, campusCount, place, setPlace, dist, path, markName, xy, CATS, TYPES, blocks, online, inTarget, classLoad, segmentsAt, nearest, examOf, ease, sitting, dues, helps, joins, fest, after, resetFlow: () => { flowCache = {}; slotCache = {}; noticeCache = {}; helpCache = {}; } };
+  return { SLOTS, N, X, Y, rng, homeMix, stopSplit, hourOf, slotOf, segs, day, presence, addDays, dayDiff, parse, sunset, flow, trips, attend, heard, announceBy, hourCost, toll, planEvent, planWeek, prepareWeek, planStand, safeStand, betterDay, trustEvent, trustWeek, weekLengths, safeStands, announce, lengths, askFirst, questions, given, certain, madeUp, tellHours, ownDate, trustOwn, pair, second, trustSecond, backup, world, grow, interest, campusCount, place, setPlace, dist, path, markName, xy, CATS, TYPES, blocks, online, inTarget, classLoad, segmentsAt, nearest, examOf, ease, sitting, dues, helps, joins, fest, after, resetFlow: () => { flowCache = {}; slotCache = {}; noticeCache = {}; helpCache = {}; } };
 };

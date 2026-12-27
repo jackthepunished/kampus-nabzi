@@ -106,7 +106,7 @@ td input::-webkit-inner-spin-button{display:none}
 .qd{display:grid;grid-template-columns:repeat(var(--n,15),minmax(44px,1fr));gap:6px;min-width:calc(var(--n,15)*63px);padding-bottom:12px}.qd div{white-space:nowrap}.qd button{display:grid;grid-template-rows:150px auto;gap:6px;background:none;border:0;padding:0;font:14px/1.3 Inter,system-ui,sans-serif;color:var(--soft);cursor:pointer;text-align:center;align-content:start}
 .qd span{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;color:var(--ink);font-weight:600;border-bottom:1px solid var(--line)}.qd i{display:block;width:24px;border-radius:4px 4px 0 0;background:color-mix(in oklab,var(--teal) 42%,var(--bg));min-height:2px}.qd .me i{background:var(--brick)}.qd .fix i{background:var(--teal)}.qd button:hover i{outline:2px solid var(--teal);outline-offset:1px}.qd .me{color:var(--ink)}.qd small{display:block;font-size:13px;line-height:1.25}.qd button:disabled{cursor:default}.qd button:disabled span{color:var(--soft);font-weight:500}
 #wStands{list-style:none;padding:0;margin:0}#wStands li{display:grid;grid-template-columns:14em minmax(0,1.6fr) minmax(0,1fr) 3em;gap:2px 18px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px;font-variant-numeric:tabular-nums}#wStands b{font-weight:600}#wStands small{display:block}#wStands .n{text-align:right}
-#wList{list-style:none;padding:0;margin:0}#wList li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) 4.4em auto;gap:6px 18px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);font-size:15px}#wList b{font-weight:600}#wList small{display:block}#wList .n{text-align:right}#wList .act{display:flex;gap:6px}
+:is(#wList,#wLens){list-style:none;padding:0;margin:0}:is(#wList,#wLens) li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) 4.4em auto;gap:6px 18px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);font-size:15px}:is(#wList,#wLens) b{font-weight:600}:is(#wList,#wLens) small{display:block}:is(#wList,#wLens) .n{text-align:right}:is(#wList,#wLens) .act{display:flex;gap:6px}
 #year{width:100%;height:260px;display:block}
 #lTitle{font-variant-numeric:tabular-nums}#lSub{min-height:4.5em}#lDays{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}#lCard{position:relative;background:var(--pale);border-radius:8px;padding:14px 16px;margin:14px 0}#lCard h3{margin-top:14px}#lCard #lName{margin:0 88px 8px 0;font-size:18px;line-height:1.25;min-height:36px}#lShut{position:absolute;right:10px;top:10px}
 #lMoments button{grid-template-columns:minmax(0,1fr)}#work.live #mapcol{height:max(560px,calc(100vh - var(--head)))}
@@ -118,7 +118,7 @@ footer{border-top:1px solid var(--line);padding:18px max(16px,2.5vw) 40px;font-s
 [hidden]{display:none!important}
 @media(max-width:900px){#p-canli:not([hidden]){display:flex;flex-direction:column}#lCard{order:-1;margin-top:0}#work.live #mapcol{height:auto}#work{grid-template-columns:minmax(0,1fr)}#mapcol{position:static;height:auto;order:-1;border:0;grid-template-rows:46vh auto}.two{grid-template-columns:minmax(0,1fr)}nav{margin-left:-8px}nav button{padding:11px 10px}}
 @media(max-width:1000px){#qForm{grid-template-columns:repeat(3,minmax(0,1fr))}.qc{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:760px){#qForm{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#qTitle{font-size:25px}.qv .big{font-size:34px}.qv>div{padding:12px}#wStands li{grid-template-columns:minmax(0,1fr) 3em}#wStands li>div:nth-child(2),#wStands li>div:nth-child(3){grid-column:1}#wStands .n{grid-column:2;grid-row:1}#wList li{grid-template-columns:minmax(0,1fr) 4.4em}#wList li>div:nth-child(2){grid-column:1/-1;grid-row:2}#wList .act{grid-column:1/-1}}
+@media(max-width:760px){#qForm{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#qTitle{font-size:25px}.qv .big{font-size:34px}.qv>div{padding:12px}#wStands li{grid-template-columns:minmax(0,1fr) 3em}#wStands li>div:nth-child(2),#wStands li>div:nth-child(3){grid-column:1}#wStands .n{grid-column:2;grid-row:1}:is(#wList,#wLens) li{grid-template-columns:minmax(0,1fr) 4.4em}:is(#wList,#wLens) li>div:nth-child(2){grid-column:1/-1;grid-row:2}:is(#wList,#wLens) .act{grid-column:1/-1}}
 @media(max-width:600px){#lLine{grid-template-columns:auto 1fr auto}#lBox,#lTime{grid-column:1/-1}#lBox{grid-row:1}#lTime{grid-row:2}#lPlay{grid-column:1;grid-row:3}#lOut{grid-column:2;grid-row:3;text-align:center}#lSpeed{grid-column:3;grid-row:3;width:auto}#lSub{min-height:6em}#grid button{height:15px}.ev{grid-template-columns:auto 5.6em minmax(0,1fr)}.ev .tag{display:none}}
 </style>
 </head>
@@ -249,6 +249,11 @@ footer{border-top:1px solid var(--line);padding:18px max(16px,2.5vw) 40px;font-s
   <p id="wsSure" style="max-width:76ch"></p>
   <label style="max-width:240px;margin-bottom:10px">Stantta en çok görevli<select id="wstaff"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
   <ul id="wStands"></ul>
+  <section id="wlBox" hidden>
+    <h2 id="wlTitle" style="margin-top:32px"></h2>
+    <p id="wlText" style="max-width:76ch"></p>
+    <ul id="wLens"></ul>
+  </section>
   <h2 style="margin-top:32px">Etkinlikler</h2>
   <p style="max-width:76ch">Tarihi değişmeyecek bir etkinlik varsa sabitleyin, diğerleri onun etrafına yerleşir.</p>
   <ul id="wList"></ul>

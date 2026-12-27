@@ -179,7 +179,7 @@ test('an online class keeps students busy but brings nobody to campus', () => {
 });
 
 const club = (id, o = {}) => ({ id, ad: id, cat: 'tiyatro', target: 'all', dur: 2, promo: 'normal', ...o }), WEEK = '2027-04-12';
-const shared = E.planWeek(M.clubs, WEEK);
+const shared = E.planWeek(M.clubs, WEEK), W0 = d => E.addDays(WEEK, d);
 const clash = l => l.some((a, i) => l.some((b, j) => j > i && a.v === b.v && a.date === b.date && a.h < b.h + b.dur && b.h < a.h + a.dur));
 test('the shared week brings more people and no club loses more than the limit', () => {
   assert.ok(shared.joint > 1.03 * shared.solo, `${shared.solo} -> ${shared.joint}`);
@@ -346,6 +346,18 @@ test('length: no length below the sensible minimum, no advice for an evening pla
 });
 test('length: for an own date the day and the hall stay', () => {
   const o = seg('muh', { cat: 'seminer', dur: 3 }), r = E.attend(o, E.day('2027-04-05'), 14, V('muhk'), true), z = longs(o, r, { from: r.date, days: 1, venue: 'muhk' }); assert.ok(z.list.length && z.list.every(l => l.r.date === r.date && l.r.v.id === 'muhk'));
+});
+test('week lengths: the long summit is cut, the week gains in unused trials, and the page shows the same plan after the click', () => {
+  let z; for (const q of E.weekLengths(shared)) if (q) z = q; const l = z.list[0], i = l.i, spots = w => Object.fromEntries(w.rows.map(({ o, joint: j }) => [o.id, { date: j.date, h: j.h, v: j.v.id }])), was = last(E.trustWeek(shared)).joint.rows.map(r => r.n);
+  assert.equal(l.id, 'c7'); assert.ok(l.go && l.dur < 3 && l.ok >= 70 && l.rows[i] > z.now[i]); was.forEach((n, j) => assert.ok(Math.abs(n - z.now[j]) < 1e-6, 'today is the number the page shows'));
+  const next = E.planWeek(l.week.rows.map(r => r.o), WEEK, 7, {}, spots(l.week)); assert.deepEqual(spots(next), spots(l.week)); last(E.trustWeek(next)).joint.rows.forEach((r, j) => assert.ok(Math.abs(r.n - l.rows[j]) < 1e-6));
+  const total = w => { const camp = w.rows.map(({ o, joint: j }) => ({ ...o, date: j.date, h: j.h, v: j.v.id })); return w.rows.reduce((t, { o, joint: j }) => t + E.attend({ ...o, env: 'any', self: o.id }, E.day(j.date, { camp }), j.h, j.v).people, 0); };
+  let a = 0, b = 0; for (let k = 521; k <= 540; k++) E.world(k, () => { a += total(shared); b += total(l.week); }); assert.ok(b > 1.01 * a, `${b / a}`);
+});
+test('week lengths: a pinned event keeps its place, a festival and a lone film give nothing to try', () => {
+  const run = l => { let z; const W = E.planWeek(l, WEEK); for (const q of E.weekLengths(W)) if (q) z = q; return [W, z]; }, fixed = { date: '2027-05-04', h: 14, v: 'nene' }, [W, z] = run([club('a', { cat: 'kariyer', dur: 3, fixed }), club('b', { cat: 'muzik' })].map(o => ({ ...o, fixed: o.fixed && { ...o.fixed, date: W0(3) } })));
+  for (const l of z.list.filter(l => l.id === 'a')) { const j = l.week.rows[l.i].joint, n = W.rows[l.i].joint; assert.deepEqual([j.date, j.h, j.v.id], [n.date, n.h, n.v.id]); }
+  const [, y] = run([club('f', { cat: 'yemek' })]); assert.equal(y.tried, 0); assert.deepEqual(y.list, []);
 });
 test('people leave for a concert in town before it starts', () => {
   const o = { ...drama, promo: 'normal' }, c = E.day('2027-03-19'), free = { ...c, ext: [] }, lost = h => 1 - E.attend(o, c, h, V('nene')).demand / E.attend(o, free, h, V('nene')).demand;

@@ -700,6 +700,8 @@ const showWeek = () => {
   }).join('');
   const idx = rows.map((r, i) => r[k] ? i : -1).filter(i => i >= 0), key = k + S.wstaff, P = (W.promo ||= {})[key], plus = i => P?.extra[idx.indexOf(i)] || 0, names = f => idx.filter((_, j) => f(j)).map(i => rows[i].o.ad), full = P ? names(j => P.full[j] || P.often[j] >= RARE && !P.extra[j]) : [];
   const Z = P?.sure; if (!P && idx.length) slowly(E.safeStands(idx.map(i => ({ o: rows[i].o, r: rows[i][k] })), { staff: +S.wstaff }), z => { W.promo[key] = z; if (week === W && S.tab === 'hafta') showWeek(); });
+  else if (!W.len && rows.some(r => r.joint)) slowly(E.weekLengths(W), z => { W.len = z; if (week === W && S.tab === 'hafta') showLengths(); }, () => { W.len = { list: [] }; });
+  showLengths();
   $('wsTitle').textContent = !P ? 'Haftanın stantları' : P.stands.length ? `Stantlarla yaklaşık ${num(round(Z.half))} kişi daha gelir` : 'Bu hafta stant kurmaya değmez';
   $('wsSure').textContent = !P ? idx.length ? 'Stantlar farklı tahminlerle deneniyor.' : '' : P.stands.length ? `Tahminleri değiştirdiğimiz ${Z.kez} denemede kazanç çoğunda ${num(round(Z.low))} ile ${num(round(Z.high))} kişi arası; ${Z.ok} tanesinde stantlar harcanan saate değdi.` : '';
   $('wsText').textContent = !P ? '' : P.stands.length ? `Tek stant var ve günde en çok 3 saat açık. Yalnızca en az ${M.stant.enAz} kişi getiren ve denemelerin en az %${Math.round(M.stant.guven * 100)} kadarında emeğe değen stantlar burada. Aynı öğrenciler iki kez sayılmaz. Toplam ${num(P.hours)} görevli saati.${full.length ? ` Salonu sık sık kendiliğinden dolduğu için stant ayrılmayan: ${full.join(', ')}.` : ''}` : full.length && full.length === idx.length ? 'Bütün salonlar sık sık kendiliğinden doluyor.' : `Hiçbir stant en az ${M.stant.enAz} kişi getirip harcanan saate değmiyor.`;
@@ -709,6 +711,23 @@ const showWeek = () => {
     const fight = z => `${esc(rows[z.rival].o.ad)} ile ${howName(z.how)}`, why = !x ? '' : k === 'solo' ? L >= 5 ? `${fight(x)}: yaklaşık ${num(round(L))} kişi ona gidiyor.` : 'Başka etkinlikle yarışmıyor.' : pin ? 'Yeri siz sabitlediniz.' : !moved ? 'Kulübün kendi seçtiği yer ve saat aynı kaldı.' : `Kendi seçimi ${slotName(y)}, ${esc(y.v.ad)} idi${Ly >= 5 ? `; ${fight(y)}, yaklaşık ${num(round(Ly))} kişi kaybediyordu` : ''}.`, st = x && plus(i) >= 1 ? ` Stantlarla yaklaşık ${num(plus(i))} kişi daha gelir.` : '';
     return `<li><div><b>${esc(r.o.ad)}</b><small>${M.cats[r.o.cat].ad}, ${esc(targetName(r.o.target))}, ${String(r.o.dur).replace('.', ',')} saat</small></div><div>${x ? `<b>${slotName(x)}</b> ${esc(x.v.ad)}<small>${why}${st}</small>` : '<b>Uygun yer yok</b><small>Süreyi kısaltın ya da başka bir hafta seçin.</small>'}</div><div class="n"><span class="big">${num(at(i, k))}</span><small>${k === 'joint' && diff ? (diff > 0 ? '+' : '−') + num(Math.abs(diff)) : ''}</small></div><div class="act"><button class="btn" data-pin="${i}" aria-pressed="${!!pin}" ${x ? '' : 'disabled'}>${pin ? 'Sabit' : 'Sabitle'}</button><button class="btn" data-del="${i}" aria-label="${esc(r.o.ad)}: sil">Sil</button></div></li>`;
   }).join('');
+};
+// Would another length of one event help the whole week?
+const showLengths = () => {
+  const W = week, z = W.len, full = (x, n) => Math.min(x.cap, round(n)), sum = (w, n) => round(w.rows.reduce((t, r, i) => t + (r.joint ? full(r.joint, n[i]) : 0), 0)), cut = S.clubs.map((c, i) => ({ c, i })).filter(({ c }) => c.eski), go = z?.list.filter(l => l.go) || [], moves = l => l.week.rows.filter((r, i) => { const a = r.joint, b = W.rows[i].joint; return i !== l.i && a && b && (a.date !== b.date || a.h !== b.h || a.v !== b.v); }).length;
+  $('wlBox').hidden = !W.rows.some(r => r.joint); if ($('wlBox').hidden) return;
+  $('wlTitle').textContent = !z ? 'Etkinlikler ne kadar sürmeli?' : go.length ? `${W.rows[go[0].i].o.ad}: ${hoursText(go[0].dur)} daha iyi` : 'Etkinliklerin süresi uygun';
+  $('wlText').textContent = !z ? 'Her etkinlik için başka süreler deneniyor.' : go.length ? `Süre değişince etkinlik daha iyi bir saate sığabilir. ${go.length > 1 ? 'Her satır tek başına hesaplandı, kazançlar toplanmaz. ' : ''}Kısa programın ilgiyi azalttığını da saydık. Kararı kulübe sorun.` : z.tried ? 'Başka bir süre bu haftaya belirgin biçimde daha çok kişi getirmiyor.' : 'Bu etkinliklerin süresi değişince fark olmaz.';
+  $('wLens').innerHTML = cut.map(({ c, i }) => `<li><div><b>${esc(c.ad)}</b><small>${hoursText(c.eski.dur)} yerine ${hoursText(c.dur)}</small></div><div>Süreyi siz değiştirdiniz.</div><div class="n"></div><div class="act"><button class="btn" data-undo="${i}">Geri al</button></div></li>`).join('') + go.map(l => {
+    const o = W.rows[l.i].o, x = l.week.rows[l.i].joint, m = moves(l);
+    return `<li><div><b>${esc(o.ad)}</b><small>${hoursText(l.was)} yerine ${hoursText(l.dur)}</small></div><div><b>${slotName(x)}</b> ${esc(x.v.ad)}<small>Bu etkinliğe yaklaşık ${num(full(W.rows[l.i].joint, z.now[l.i]))} yerine ${num(full(x, l.rows[l.i]))} kişi, bütün haftaya ${num(sum(W, z.now))} yerine ${num(sum(l.week, l.rows))} kişi gelir. ${z.kez} denemenin ${l.ok} tanesinde hafta kazandı.${m ? ` ${m} etkinliğin daha yeri ya da saati değişir.` : ' Öteki etkinlikler yerinde kalır.'}</small></div><div class="n"><span class="big">+${num(round(l.gain[0]))}</span></div><div class="act"><button class="btn" data-len="${z.list.indexOf(l)}">Dene</button></div></li>`;
+  }).join('');
+};
+$('wLens').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return; const at = w => Object.fromEntries(w.rows.filter(r => r.joint).map(({ o, joint: j }) => [o.id, { date: j.date, h: j.h, v: j.v.id }]));
+  if (b.dataset.undo) { const c = S.clubs[+b.dataset.undo]; c.dur = c.eski.dur; if (S.slots.at && c.eski.at) S.slots.at[c.id] = c.eski.at; delete c.eski; }
+  else { const l = week.len.list[+b.dataset.len], c = S.clubs[l.i]; c.eski ||= { dur: c.dur, at: S.slots.at?.[c.id] }; c.dur = l.dur; if (c.dur === c.eski.dur) delete c.eski; S.slots = { from: S.wfrom, at: at(l.week) }; }
+  run(); $('wTitle').scrollIntoView({ block: 'nearest' });
 };
 $('wTiles').onclick = e => { const b = e.target.closest('button'); if (b) { S.wview = b.dataset.view; showWeek(); save(); } };
 $('wList').onclick = e => {

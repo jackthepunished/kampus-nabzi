@@ -189,7 +189,7 @@ globalThis.MODEL = {
   seans: { ayni: .05, gun: .15, gec: .7, enAz: 40, pay: .2 },
   // How long an event should be ('tahmin'). boy = lengths to compare, in hours. program: en = shortest length that still makes sense for this kind, tam = length of a full programme; no entry = students come and go as they like, so the length is no question.
   // kisa = share of the interest lost for every hour less than a full programme: a short evening is a weaker reason to come. enAz, fark = people and share another length must bring to be worth the change
-  sure: { boy: [1, 1.5, 2, 3], kisa: .15, enAz: 5, fark: .08, program: { spor: { en: 1.5, tam: 2 }, tiyatro: { en: 1.5, tam: 2 }, muzik: { en: 1.5, tam: 2 }, tekno: { en: 1, tam: 2 }, kariyer: { en: 1, tam: 1.5 }, espor: { en: 2, tam: 2 }, sosyal: { en: 1, tam: 2 }, seminer: { en: 1, tam: 1.5 }, sinema: { en: 2, tam: 2 } } },
+  sure: { boy: [1, 1.5, 2, 3], kisa: .15, enAz: 5, fark: .08, hafta: 3, program: { spor: { en: 1.5, tam: 2 }, tiyatro: { en: 1.5, tam: 2 }, muzik: { en: 1.5, tam: 2 }, tekno: { en: 1, tam: 2 }, kariyer: { en: 1, tam: 1.5 }, espor: { en: 2, tam: 2 }, sosyal: { en: 1, tam: 2 }, seminer: { en: 1, tam: 1.5 }, sinema: { en: 2, tam: 2 } } },
   // Chance of bad weather during an event. gun = days with rain or snow in a month, January to December (official: MGM, normals of Erzurum). The rest is 'tahmin': isabet = share of those days on which heavy rain falls at the hours of the event,
   // firtina = the same for a snow storm in the cold months, soguk = average temperature of the day below which it is snow
   yagis: { gun: [9.9, 9.8, 12.27, 16.93, 19.27, 12.63, 8.43, 7.9, 6.9, 10.8, 8.5, 9.97], isabet: .35, firtina: .2, soguk: 2 },
