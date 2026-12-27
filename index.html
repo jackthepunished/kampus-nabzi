@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Kampüs nabzı</title>
+<meta name="claude:search" content="Campus event and stand planner in Turkish for Atatürk University in Erzurum, a hackathon prototype. Check what a planned date costs, get the best place and hour for an event, print a one-page plan, or plan a moving stand from simulated foot traffic on a real campus map. A live map plays a whole campus day with students walking as dots. Also shows student types and a term calendar with holidays, matches and exams. White and teal with a large map.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..110,500..750&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101b1b);--ink:light-dark(#122221,#e9f1ef);--soft:light-dark(#526462,#a3b5b2);--line:light-dark(#d5dddb,#2b3b3a);
+--tile:light-dark(#00666e,#0b4a50);--teal:light-dark(#007f9c,#1fa3ad);--brick:light-dark(#c8402a,#ee7259);--violet:light-dark(#8a6fb0,#9a80c4);--pale:light-dark(#e6f1f1,#17302f);
+--ground:light-dark(#eef1ec,#132220);--campus:light-dark(#fbfcfa,#192b29);--build:light-dark(#cdd5cf,#344946);--road:light-dark(#dfe5df,#253836);--green:light-dark(#dcebd8,#1b3a2c);
+--g-ders:light-dark(#1295b5,#3cc4d2);--g-ara:light-dark(#c98a00,#f0c75e);--g-ev:light-dark(#5b3f9b,#8f6fe6);--g-etkinlik:light-dark(#cf3a24,#f0644a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,nav button,.big{font-family:Archivo,Inter,system-ui,sans-serif}
+h1{font-size:26px;line-height:1.05;margin:0;font-weight:700}
+h2{font-size:21px;line-height:1.2;margin:0 0 10px;font-weight:700}h3{font-size:16px;margin:22px 0 8px;font-weight:650}
+p{margin:0 0 10px}small,.s{font-size:14px;color:var(--soft)}
+header{background:var(--tile);color:#fff;padding:14px max(16px,2vw) 0;display:flex;flex-wrap:wrap;gap:6px 28px;align-items:end}
+header p{font-size:14px;margin:2px 0 12px;opacity:.9}
+nav{display:flex;gap:4px;margin-left:auto;max-width:100%;overflow-x:auto;scrollbar-width:none}
+nav button{flex:none;border:0;background:none;color:#fff;font-size:16px;font-weight:600;padding:11px 14px;min-height:44px;border-radius:8px 8px 0 0;cursor:pointer;white-space:nowrap}
+nav button[aria-selected=true]{background:var(--bg);color:var(--ink)}
+:focus-visible{outline:3px solid var(--brick);outline-offset:2px}
+#work{display:grid;grid-template-columns:minmax(0,400px) minmax(0,1fr);align-items:start}
+.panel{padding:18px max(16px,2vw) 40px}
+#mapcol{position:sticky;top:0;height:max(560px,calc(100vh - 78px));display:grid;grid-template-rows:minmax(0,1fr) auto;border-left:1px solid var(--line)}
+#mapbox{position:relative;background:var(--ground);overflow:hidden}
+#map{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+.maptools{position:absolute;right:12px;top:12px;display:flex;gap:6px;flex-wrap:wrap;justify-content:end}
+.osm{position:absolute;left:8px;bottom:4px;font-size:13px;color:var(--soft)}.osm a{color:inherit}
+#tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:14px;padding:5px 9px;border-radius:6px;max-width:240px;display:none;z-index:5}
+#under{border-top:1px solid var(--line);padding:12px 16px 14px;background:var(--bg)}
+.form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 12px}
+.wide{grid-column:1/-1}
+label{font-size:14px;color:var(--soft);display:block}
+select,input:not([type]),input[type=date],input[type=number],input[type=text],input[type=time]{width:100%;margin-top:3px;font:16px Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px;min-height:44px}
+.check{display:flex;align-items:center;gap:8px;min-height:44px;color:var(--ink);font-size:15px;cursor:pointer}
+input[type=checkbox],input[type=range]{accent-color:var(--teal)}input[type=checkbox]{width:20px;height:20px;margin:0;flex:none}
+nav button{min-width:auto}
+.btn{font:500 15px Inter,system-ui,sans-serif;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;min-height:44px;padding:8px 14px;cursor:pointer}
+.btn:hover{border-color:var(--teal)}.btn[aria-pressed=true]{background:var(--teal);border-color:var(--teal);color:light-dark(#fff,#06201f)}
+.picks{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.picks button{width:100%;text-align:left;font:inherit;color:inherit;background:none;border:0;border-bottom:1px solid var(--line);padding:11px 10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;cursor:pointer}
+.picks button:hover{background:var(--pale)}.picks [aria-current=true]{background:var(--pale)}
+.picks b{font-weight:600}.big{font-size:25px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.picks .big{grid-row:span 2;align-self:center;text-align:right}.picks [aria-current=true] .big{color:var(--brick)}
+.bar{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) 3.2em;gap:10px;align-items:center;font-size:14px;margin:5px 0}
+.bar i{display:block;height:12px;background:var(--teal);border-radius:0 4px 4px 0;min-width:2px}.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#trust{min-height:12em}
+.split{display:flex;gap:2px;height:16px;margin:4px 0 6px}.split i{border-radius:3px;min-width:3px}
+.keys{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px}.keys i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px}
+.why{padding:0;margin:0;list-style:none}.why li{padding:7px 0 7px 22px;border-bottom:1px solid var(--line);font-size:15px;position:relative}
+.why li::before{content:"+";position:absolute;left:4px;font-weight:700;color:var(--teal)}.why li.no::before{content:"−";color:var(--brick)}
+.vs{display:grid;grid-template-columns:1fr 1fr;gap:2px;margin:4px 0 14px}.vs div{background:var(--pale);padding:12px}.vs div:first-child{background:var(--tile);color:#fff}.vs div:first-child small{color:#fff}
+.vs .big{font-size:34px}
+.shift{display:grid;grid-template-columns:7.2em minmax(0,1fr);gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:15px}  .shift>b{white-space:nowrap}.shift b{font-variant-numeric:tabular-nums}.shift.off{color:var(--soft)}
+#grid{display:grid;gap:2px;font-size:13px;align-items:center}#grid button{height:17px;border:0;padding:0;border-radius:2px;cursor:pointer}#grid button:hover,#grid .on{outline:2px solid var(--brick);outline-offset:0}
+#grid span{color:var(--soft);white-space:nowrap}
+.slide{display:grid;grid-template-columns:auto minmax(0,1fr) 3.6em;gap:14px;align-items:center}.slide output{font:700 22px Archivo,Inter,sans-serif;text-align:right}
+input[type=range]{width:100%;height:32px;margin:0}
+#band{width:100%;height:64px;display:block}
+.page{padding:26px max(16px,2.5vw) 60px;max-width:1320px;margin:auto}
+.two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px 44px}
+.scroll{overflow-x:auto}table{border-collapse:separate;border-spacing:2px;width:100%;font-size:14px}
+th{font-weight:500;text-align:left;color:var(--soft);vertical-align:bottom;padding:4px 6px 4px 0}th.name{color:var(--ink);min-width:9.5em}
+td{text-align:center;padding:0;font-variant-numeric:tabular-nums}td>div{padding:9px 2px;border-radius:3px}
+td input[type=number]{width:100%;min-width:46px;min-height:40px;margin:0;border:0;text-align:center;padding:6px 0;border-radius:3px;background:none;color:inherit;font-size:16px;appearance:textfield}
+td input::-webkit-inner-spin-button{display:none}
+.ev{display:grid;grid-template-columns:auto 6.4em minmax(0,1fr) auto;gap:10px;align-items:center;border-bottom:1px solid var(--line);min-height:46px;font-size:15px}
+.ev.club{grid-template-columns:6.4em minmax(0,1fr) auto}.ev small{display:block;color:var(--soft)}.camp{margin-top:26px}.told{max-width:620px;margin-top:30px}
+.ev.viz{grid-template-columns:minmax(0,1fr) auto;padding:4px 0}.ev.viz span+span{display:grid;grid-template-columns:12em 7em;gap:4px 10px}@media(max-width:600px){.ev.viz{grid-template-columns:minmax(0,1fr)}.ev.viz span+span{grid-template-columns:minmax(0,1fr) 7em}}
+.ev .when{display:flex;gap:8px;margin:4px 0 6px}.ev .when input{width:10.5em;min-width:0}
+.ask .shift{grid-template-columns:8.6em minmax(0,1fr) auto;align-items:center}.ask+.ask{margin-top:18px}.shift.len{grid-template-columns:4.6em minmax(0,1fr) auto;align-items:center}
+#evAsk .shift{grid-template-columns:minmax(0,1fr) auto}#evAsk .shift>span{grid-column:1/-1;grid-row:2}@media(max-width:600px){.ask .shift{grid-template-columns:minmax(0,1fr) auto}.ask .shift>span{grid-column:1/-1;grid-row:2}}
+.tag{font-size:13px;color:var(--soft);white-space:nowrap}
+#wTiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 18px;max-width:760px}#wTiles button{font:15px/1.4 Inter,system-ui,sans-serif;text-align:left;color:var(--ink);background:var(--pale);border:2px solid transparent;border-radius:8px;padding:12px 14px;cursor:pointer}#wTiles .big{font-size:32px}
+#wTiles button:hover{border-color:var(--teal)}#wTiles [aria-pressed=true]{background:var(--tile);color:#fff}
+#wk{min-width:900px;border-bottom:1px solid var(--line)}.wkd{display:grid;grid-template-columns:5.6em minmax(0,1fr);border-top:1px solid var(--line);font-size:14px}.wkd>span{padding:12px 8px 0 0;color:var(--soft);position:sticky;left:0;background:var(--bg);z-index:2;white-space:nowrap}
+.wkd>div{position:relative;background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px calc(100%/14))}.wkd>.hrs{height:26px;background:none}.hrs i{position:absolute;top:4px;font-style:normal;font-size:13px;color:var(--soft)}.wkd:first-child{border:0}
+.wkb{position:absolute;height:44px;padding:4px 8px;border-radius:6px;background:var(--teal);color:light-dark(#fff,#06201f);line-height:1.3;border:1px solid var(--bg);overflow:hidden}.wkb b,.wkb small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit;font-size:13px}.wkb b{font-weight:600;font-size:14px}
+.wkb.hot{background:var(--brick)}.wkb.out{background:var(--bg);color:var(--ink);border:1px dashed var(--soft)}
+#qForm{grid-template-columns:minmax(0,1.1fr) minmax(0,1.1fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,.75fr) minmax(0,1.6fr) minmax(0,1fr);margin-bottom:28px}#qTitle{font-size:30px;line-height:1.15;margin-bottom:14px}
+.btn.go{background:var(--tile);color:#fff;border-color:transparent}.btn:disabled{opacity:.55;cursor:default}
+.planbar{max-width:794px;margin:0 auto 18px}.planbar .form{margin-bottom:12px}#p-plan>div:last-child{max-width:794px;margin:auto}
+#paper{--k:1;width:calc(794px*var(--k));height:calc(1122px*var(--k));overflow:hidden;box-shadow:0 1px 3px #0003,0 6px 28px #0002}
+#sheet{color-scheme:light;width:794px;height:1122px;transform:scale(var(--k));transform-origin:0 0;background:#fff;color:#122221;padding:46px 54px 34px;font:14.5px/1.45 Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:20px;overflow:hidden}
+#sheet p{margin:0}#sheet h1{font-size:38px;line-height:1.1;margin:-8px 0 -10px;overflow-wrap:anywhere}#sheet h2{font-size:16px;margin:0 0 8px}#sheet small{color:inherit;font-size:13px}
+.sh0{display:flex;justify-content:space-between;font-size:13px;color:#526462;padding-bottom:10px;border-bottom:1px solid #d5dddb}.shx{display:flex;flex-wrap:wrap;gap:0 20px}
+.shb{display:grid;grid-template-columns:1.25fr .7fr 1.35fr;gap:18px;background:var(--tile);color:#fff;border-radius:8px;padding:14px 18px}.shb .all{grid-column:1/-1}.shb small,.shb b{display:block}.shb b{font-size:18px;line-height:1.25;font-weight:600}
+.sh2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:34px}#sheet .shn{font-size:17px;margin-bottom:4px}.shn b{font:700 54px/1 Archivo,Inter,sans-serif}
+.shd{display:grid;grid-template-columns:repeat(15,1fr);gap:4px}.shd div{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:108px;gap:3px;color:#526462}.shd i{display:block;width:12px;min-height:2px;border-radius:3px 3px 0 0;background:#a9cbd4}.shd .me i{background:var(--tile)}.shd .me{color:#122221;font-weight:600}.sht{font-size:13px;color:#526462}
+#sheet.tight{gap:13px;padding-top:36px;padding-bottom:26px}#sheet h1.long{font-size:28px}#sheet.tight h1.long{font-size:24px}#sheet.tight .shs div{margin-top:30px}#sheet [hidden]{display:none}
+#sheet ul{list-style:none;margin:0;padding:0}#sheet li{display:grid;grid-template-columns:14px 1fr;gap:6px;padding:3px 0;font-size:14px;line-height:1.4}
+.shf{display:grid;grid-template-columns:150px 1fr 34px;gap:10px;align-items:center;padding:3px 0;font-size:14px}.shf i{display:block;height:10px;min-width:2px;border-radius:0 3px 3px 0;background:var(--teal)}.shf span:last-child{text-align:right}
+#sheet table{font-size:14.5px;border-spacing:0;margin-bottom:8px}#sheet td{padding:6px 12px 6px 0;text-align:left;border-bottom:1px solid #d5dddb;font-variant-numeric:normal}#sheet td:last-child{text-align:right;padding-right:0}#sheet .shr{width:100%;margin-bottom:0}#sheet .shr td{padding:5px 12px 5px 0;white-space:nowrap;vertical-align:top}#sheet .shr td:nth-child(2){white-space:normal;width:100%}#sheet .shr td:last-child{padding-right:0}#sheet.tight td{padding-top:4px;padding-bottom:4px}#sheet .shr small{display:block;font-size:12.5px;color:#526462}
+.shs{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:34px;font-size:13px;color:#526462}.shs div{border-top:1px solid #122221;padding-top:6px;margin-top:44px}.she{font-size:12.5px;line-height:1.4;color:#526462}
+@page{size:A4;margin:0}
+@media print{body:has(#p-plan:not([hidden]))>:not(#p-plan){display:none!important}#p-plan{padding:0;max-width:none}.planbar{display:none}#paper{--k:1!important;box-shadow:none}#sheet{transform:none;print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+.qv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;max-width:860px;margin-bottom:26px}.qv>div{border-radius:8px;padding:16px 18px;background:var(--pale)}.qv .big{font-size:44px}.qv p{margin:6px 0 0}.qv .new{background:var(--tile);color:#fff}.qv .new small{color:#fff}.qv .btn{margin-top:12px}
+.qc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 48px}.qc h3{margin-top:0}
+.qf{list-style:none;padding:0;margin:0}.qf li{display:grid;grid-template-columns:minmax(0,1fr) 3.4em 5.2em;gap:4px 14px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}.qf.nobtn li{grid-template-columns:minmax(0,1fr) 3.4em;min-height:44px}.qf .n{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}.qf small{display:block}
+.qd{display:grid;grid-template-columns:repeat(var(--n,15),minmax(44px,1fr));gap:6px;min-width:calc(var(--n,15)*63px);padding-bottom:12px}.qd div{white-space:nowrap}.qd button{display:grid;grid-template-rows:150px auto;gap:6px;background:none;border:0;padding:0;font:14px/1.3 Inter,system-ui,sans-serif;color:var(--soft);cursor:pointer;text-align:center;align-content:start}
+.qd span{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;color:var(--ink);font-weight:600;border-bottom:1px solid var(--line)}.qd i{display:block;width:24px;border-radius:4px 4px 0 0;background:color-mix(in oklab,var(--teal) 42%,var(--bg));min-height:2px}.qd .me i{background:var(--brick)}.qd .fix i{background:var(--teal)}.qd button:hover i{outline:2px solid var(--teal);outline-offset:1px}.qd .me{color:var(--ink)}.qd small{display:block;font-size:13px;line-height:1.25}.qd button:disabled{cursor:default}.qd button:disabled span{color:var(--soft);font-weight:500}
+#wStands{list-style:none;padding:0;margin:0}#wStands li{display:grid;grid-template-columns:14em minmax(0,1.6fr) minmax(0,1fr) 3em;gap:2px 18px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px;font-variant-numeric:tabular-nums}#wStands b{font-weight:600}#wStands small{display:block}#wStands .n{text-align:right}
+#wList{list-style:none;padding:0;margin:0}#wList li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) 4.4em auto;gap:6px 18px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);font-size:15px}#wList b{font-weight:600}#wList small{display:block}#wList .n{text-align:right}#wList .act{display:flex;gap:6px}
+#year{width:100%;height:260px;display:block}
+#lTitle{font-variant-numeric:tabular-nums}#lSub{min-height:4.5em}#lDays{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}#lCard{position:relative;background:var(--pale);border-radius:8px;padding:14px 16px;margin:14px 0}#lCard h3{margin-top:14px}#lCard #lName{margin:0 88px 8px 0;font-size:18px;line-height:1.25;min-height:36px}#lShut{position:absolute;right:10px;top:10px}
+#lMoments button{grid-template-columns:minmax(0,1fr)}#work.live #mapcol{height:max(560px,calc(100vh - var(--head)))}
+.cls{display:grid;grid-template-columns:minmax(0,1fr) auto 2.6em;gap:10px;font-size:14px;padding:4px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.cls b{text-align:right;font-weight:600}
+.day{list-style:none;margin:0;padding:0}.day li{display:grid;grid-template-columns:3em minmax(0,1fr);gap:10px;padding:7px 8px;border-left:3px solid var(--line);font-size:15px;font-variant-numeric:tabular-nums}.day small{display:block}.day [aria-current]{border-color:var(--brick);background:var(--bg)}
+#lKeys{margin-bottom:8px}#lKeys b{font-variant-numeric:tabular-nums;font-weight:600}#lKeys i{border-radius:50%}#lLine{display:grid;grid-template-columns:92px minmax(0,1fr) 96px;gap:0 12px;align-items:center}#lBox{position:relative;cursor:ew-resize;touch-action:none}#lBand{display:block;width:100%;height:74px}#lCur{position:absolute;top:0;height:58px;width:2px;margin-left:-1px;background:var(--ink);pointer-events:none}
+#lOut{font:700 24px Archivo,Inter,sans-serif;text-align:right;font-variant-numeric:tabular-nums}#lTime{grid-column:2;grid-row:2}#lSpeed{grid-column:3;grid-row:2;margin:0;padding:6px 8px}
+footer{border-top:1px solid var(--line);padding:18px max(16px,2.5vw) 40px;font-size:14px;color:var(--soft)}footer p{max-width:86ch}
+[hidden]{display:none!important}
+@media(max-width:900px){#p-canli:not([hidden]){display:flex;flex-direction:column}#lCard{order:-1;margin-top:0}#work.live #mapcol{height:auto}#work{grid-template-columns:minmax(0,1fr)}#mapcol{position:static;height:auto;order:-1;border:0;grid-template-rows:46vh auto}.two{grid-template-columns:minmax(0,1fr)}nav{margin-left:-8px}nav button{padding:11px 10px}}
+@media(max-width:1000px){#qForm{grid-template-columns:repeat(3,minmax(0,1fr))}.qc{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){#qForm{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#qTitle{font-size:25px}.qv .big{font-size:34px}.qv>div{padding:12px}#wStands li{grid-template-columns:minmax(0,1fr) 3em}#wStands li>div:nth-child(2),#wStands li>div:nth-child(3){grid-column:1}#wStands .n{grid-column:2;grid-row:1}#wList li{grid-template-columns:minmax(0,1fr) 4.4em}#wList li>div:nth-child(2){grid-column:1/-1;grid-row:2}#wList .act{grid-column:1/-1}}
+@media(max-width:600px){#lLine{grid-template-columns:auto 1fr auto}#lBox,#lTime{grid-column:1/-1}#lBox{grid-row:1}#lTime{grid-row:2}#lPlay{grid-column:1;grid-row:3}#lOut{grid-column:2;grid-row:3;text-align:center}#lSpeed{grid-column:3;grid-row:3;width:auto}#lSub{min-height:6em}#grid button{height:15px}.ev{grid-template-columns:auto 5.6em minmax(0,1fr)}.ev .tag{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Kampüs nabzı</h1><p>Atatürk Üniversitesi için hackathon prototipi. Harita ve Mühendislik ders programları gerçek, katılım sayıları tahmin.</p></div>
+  <nav role="tablist" id="tabs">
+    <button role="tab" data-tab="tarih">Tarihim uygun mu?</button>
+    <button role="tab" data-tab="etkinlik">Etkinlik planla</button>
+    <button role="tab" data-tab="hafta">Ortak hafta</button>
+    <button role="tab" data-tab="stant">Stant planla</button>
+    <button role="tab" data-tab="canli">Canlı kampüs</button>
+    <button role="tab" data-tab="dersler">Ders saatleri</button>
+    <button role="tab" data-tab="ogrenci">Öğrenci tipleri</button>
+    <button role="tab" data-tab="takvim">Takvim</button>
+  </nav>
+</header>
+
+<main id="work">
+  <section class="panel" id="p-etkinlik">
+    <div class="form">
+      <label>Etkinlik türü<select id="cat"></select></label>
+      <label>İkinci tema<select id="cat2"></select></label>
+      <label class="wide">Kime?<select id="target"></select></label>
+      <label>Başlangıç<input type="date" id="from" min="2026-12-28" max="2027-06-20"></label>
+      <label>Aranacak süre<select id="days"><option value="7">1 hafta</option><option value="14">2 hafta</option><option value="28">4 hafta</option></select></label>
+      <label class="wide">Duyuruya başlama<input type="date" id="duyuru" max="2027-06-20"></label>
+      <label>Etkinlik süresi<select id="dur"><option value="1">1 saat</option><option value="1.5">1,5 saat</option><option value="2">2 saat</option><option value="3">3 saat</option></select></label>
+      <label>Mekân<select id="env"><option value="any">Fark etmez</option><option value="in">Kapalı</option><option value="out">Açık hava</option></select></label>
+      <label>Tanıtım<select id="promo"><option value="az">Az</option><option value="normal">Normal</option><option value="guclu">Güçlü</option></select></label>
+      <label>Ders kredisi veren<select id="credit"></select></label>
+      <label class="check"><input type="checkbox" id="paid">Biletli</label>
+      <label class="check"><input type="checkbox" id="kar">Kar fırtınası olursa</label>
+    </div>
+    <h3 id="topTitle">En iyi yer ve saat</h3>
+    <p class="s" style="margin-top:0">Tahminleri değiştirip denedik. En sağlam seçenek en üstte.</p>
+    <ol class="picks" id="picks"></ol>
+    <div id="detail"></div>
+  </section>
+
+  <section class="panel" id="p-stant" hidden>
+    <div class="form">
+      <label>Gün<input type="date" id="sdate" min="2026-12-28" max="2027-06-30"></label>
+      <label>Stant konusu<select id="scat"></select></label>
+      <label>Kime?<select id="starget"></select></label>
+      <label>En çok görevli<select id="staff"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox" id="skar">Kar fırtınası olursa</label>
+    <div id="standOut"></div>
+  </section>
+
+  <section class="panel" id="p-canli" hidden>
+    <h2 id="lTitle"></h2>
+    <p id="lSub"></p>
+    <div id="lDays"></div>
+    <p id="lNote"></p>
+    <div id="lCard" hidden><button class="btn" id="lShut">Kapat</button><h3 id="lName"></h3><div id="lBody"></div></div>
+    <h3>Günün önemli anları</h3>
+    <ol class="picks" id="lMoments"></ol>
+    <p style="margin-top:14px"><button class="btn" id="lAny">Rastgele bir öğrenciyi izle</button></p>
+    <h3>Günü değiştirin</h3>
+    <div class="form">
+      <label>Gün<input type="date" id="ldate" min="2026-12-28" max="2027-06-20"></label>
+      <label>Öne çıkar<select id="lwho"></select></label>
+      <label class="wide">Etkinlik<select id="lcat"></select></label>
+      <label>Saat<select id="lh"></select></label>
+      <label>Salon<select id="lv"></select></label>
+    </div>
+    <label class="check"><input type="checkbox" id="lkar">Kar fırtınası olursa</label>
+  </section>
+
+  <div id="mapcol">
+    <div id="mapbox">
+      <canvas id="map" aria-label="Kampüs haritası"></canvas>
+      <div class="maptools"><button class="btn" id="fixStops" aria-pressed="false">Durakları düzelt</button><button class="btn" id="zoomIn" aria-label="Yakınlaş">+</button><button class="btn" id="zoomOut" aria-label="Uzaklaş">−</button></div>
+      <div class="osm">© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> katkıcıları</div>
+      <div id="tip"></div>
+    </div>
+    <div id="under">
+      <div id="u-etkinlik"><p class="s" style="margin:0 0 6px">Her gün ve saat için beklenen kişi. Rengi güçlü olan daha kalabalık; bir kutuya dokunun.</p><div id="grid"></div></div>
+      <div id="u-stant" hidden>
+        <canvas id="band" aria-label="Gün boyunca yürüyen öğrenci sayısı"></canvas>
+        <div class="slide"><button class="btn" id="play">Oynat</button><input type="range" id="hour" min="0" max="31" step="1" aria-label="Saat"><output id="hourOut"></output></div>
+      </div>
+      <div id="u-canli" hidden>
+        <div class="keys" id="lKeys"></div>
+        <div id="lLine"><button class="btn go" id="lPlay">Oynat</button><div id="lBox"><canvas id="lBand" aria-hidden="true"></canvas><i id="lCur"></i></div><output id="lOut"></output><select id="lSpeed" aria-label="Hız"><option value="2">Yavaş</option><option value="5">Normal</option><option value="15">Hızlı</option></select><input type="range" id="lTime" min="420" max="1439" step="1" aria-label="Saat"></div>
+        <p class="s" style="margin:4px 0 0">Her nokta 5 öğrenci, rengi nereye gittiğini gösteriyor. Binanın rengi güçlendikçe içi doluyor. Bir binaya ya da noktaya dokunun.</p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<main class="page" id="p-tarih" hidden>
+  <div class="form" id="qForm">
+    <label>Etkinlik türü<select id="qcat"></select></label>
+    <label>Kime?<select id="qtarget"></select></label>
+    <label>Süre<select id="qdur"><option value="1">1 saat</option><option value="1.5">1,5 saat</option><option value="2">2 saat</option><option value="3">3 saat</option></select></label>
+    <label>Tarih<input type="date" id="qdate" min="2026-12-28" max="2027-06-20"></label>
+    <label>Saat<select id="qh"></select></label>
+    <label>Salon<select id="qv"></select></label>
+    <label>Duyuruya başlama<input type="date" id="qduyuru" max="2027-06-20"></label>
+  </div>
+  <h2 id="qTitle" aria-live="polite"></h2>
+  <div id="qOut"></div>
+</main>
+
+<main class="page" id="p-plan" hidden>
+  <div class="planbar">
+    <div class="form"><label>Etkinlik adı<input id="pname" maxlength="80" placeholder="Örneğin: Bahar oyunu"></label><label>Düzenleyen<input id="porg" maxlength="60" placeholder="Örneğin: Tiyatro kulübü"></label></div>
+    <p><button class="btn" id="planBack">Geri</button> <span id="planGo"><button class="btn go" id="planPdf">PDF indir</button> <button class="btn" id="planPrint">Yazdır</button></span> <span id="planSay" class="s" role="status"></span></p>
+  </div>
+  <div><div id="paper"><article id="sheet" lang="tr"></article></div></div>
+</main>
+
+<main class="page" id="p-hafta" hidden>
+  <h2 id="wTitle"></h2>
+  <p id="wText" style="max-width:76ch"></p>
+  <p id="wVize" class="s" style="max-width:76ch"></p>
+  <p id="wIyi" class="s" style="max-width:76ch"></p>
+  <div id="wTiles"></div>
+  <p id="wTrust" style="max-width:76ch"></p>
+  <div class="form" style="max-width:240px;grid-template-columns:1fr;margin-bottom:14px"><label>Haftanın ilk günü<input type="date" id="wfrom" min="2026-12-28" max="2027-06-20"></label></div>
+  <div class="scroll"><div id="wk"></div></div>
+  <div class="keys" style="margin:10px 0 0"><span><i style="background:var(--teal)"></i>Aynı gün rakibi yok ya da etkisi az</span><span><i style="background:var(--brick)"></i>Aynı gün başka etkinlikle öğrenci paylaşıyor</span><span><i style="border:1px dashed var(--soft)"></i>Kampüs dışı maç ya da konser</span></div>
+  <h2 id="wsTitle" style="margin-top:32px"></h2>
+  <p id="wsText" style="max-width:76ch"></p>
+  <p id="wsSure" style="max-width:76ch"></p>
+  <label style="max-width:240px;margin-bottom:10px">Stantta en çok görevli<select id="wstaff"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+  <ul id="wStands"></ul>
+  <h2 style="margin-top:32px">Etkinlikler</h2>
+  <p style="max-width:76ch">Tarihi değişmeyecek bir etkinlik varsa sabitleyin, diğerleri onun etrafına yerleşir.</p>
+  <ul id="wList"></ul>
+  <h2 style="margin-top:32px">Etkinlik ekle</h2>
+  <form class="form" id="wAdd" style="max-width:620px">
+    <label class="wide">Ad<input type="text" id="wAd" maxlength="40" placeholder="Örneğin: Satranç turnuvası"></label>
+    <label>Tür<select id="wCat"></select></label>
+    <label>Kime?<select id="wTarget"></select></label>
+    <label>Süre<select id="wDur"><option value="1">1 saat</option><option value="1.5">1,5 saat</option><option value="2" selected>2 saat</option><option value="3">3 saat</option></select></label>
+    <label>Tanıtım<select id="wPromo"><option value="az">Az</option><option value="normal" selected>Normal</option><option value="guclu">Güçlü</option></select></label>
+    <div class="wide" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn" aria-pressed="true">Haftaya ekle</button><button class="btn" type="button" id="wReset">Örnek listeye dön</button><small id="wNote" role="status"></small></div>
+  </form>
+</main>
+
+<main class="page" id="p-dersler" hidden>
+  <div class="form" style="max-width:560px">
+    <label>Kim?<select id="dtarget"></select></label>
+    <label>Dönem<select id="dterm"><option value="guz">Güz</option><option value="bahar">Bahar</option></select></label>
+  </div>
+  <h2 id="dTitle" style="margin-top:22px"></h2>
+  <p id="dText" style="max-width:70ch"></p>
+  <div class="scroll"><table id="dGrid" style="min-width:760px"></table></div>
+  <h2 style="margin-top:34px">Programlar nereden geldi?</h2>
+  <p style="max-width:70ch">Mühendislik Fakültesi'nin yayımladığı haftalık programlar. Bu yılın programları henüz eklenmedi; her bölüm için ulaşılabilen en yeni yıl kullanılıyor. Bağlantılar dosyanın web arşivindeki kopyasını açar. Bölümlere düşen öğrenci sayısı tahmindir.</p>
+  <div class="scroll"><table id="dSrc" style="max-width:760px"></table></div>
+</main>
+
+<main class="page" id="p-ogrenci" hidden>
+  <h2>Hangi öğrenci neyi sever?</h2>
+  <p style="max-width:70ch">Sayılar 0 ile 100 arası ilgi puanı ve şimdilik tahmin. Kutuları değiştirin: bütün öneriler anında yeniden hesaplanır. Kısa bir anketle bu tabloyu gerçek veriye çevirebilirsiniz.</p>
+  <div class="scroll"><table id="types"></table></div>
+  <h2 style="margin-top:34px">Fakültelerin ilgisi</h2>
+  <p style="max-width:70ch">Her fakülte bu tiplerin bir karışımıdır. Tablo yukarıdaki puanlardan hesaplanır.</p>
+  <div class="scroll"><table id="facs"></table></div>
+</main>
+
+<main class="page" id="p-takvim" hidden>
+  <h2 id="yearTitle">Kampüste kaç öğrenci var?</h2>
+  <canvas id="year" aria-label="Dönem boyunca kampüsteki öğrenci sayısı"></canvas>
+  <div class="two">
+    <div><h3>Öğrenciyi etkinlikten çeken şeyler</h3><p class="s">Günü tahmin olanlar, denemelerin yaklaşık %30 kadarında başka bir güne kayar: maç bir gün, konser ve şenlik bir hafta. Doğru günü biliyorsanız yazın.</p><div id="events"></div>
+      <h3>Etkinliğe yardım eden günler</h3><p class="s">Özel günlerin tarihi kesin, etkisi tahmin. Kariyer fuarının ve şenliğin günü örnek; doğrusunu yazın. Vizeden sonraki hafta ve ilk sıcak günler de hesaba katılır.</p><div id="iyiler"></div>
+      <h3>Kulüp etkinlikleri</h3><p class="s">Ortak haftadan gelir. <button class="btn" data-week>Listeyi aç</button></p><div id="kulupler"></div></div>
+    <div><h3>Yeni ekle</h3>
+      <form class="form" id="add">
+        <label class="wide">Tür<select id="aTur"><option value="mac">Büyük maç</option><option value="konser">Şehirde konser</option><option value="etkinlik">Başka kampüs etkinliği</option><option value="proje">Hocanın verdiği proje</option><option value="senlik">Kampüste büyük gün (şenlik, fuar)</option><option value="ozel">Özel gün (temalı)</option></select></label>
+        <label class="wide">Ad<input type="text" id="aAd" maxlength="60" placeholder="Örneğin: Şampiyonlar Ligi maçı"></label>
+        <label><span id="aDateL">Tarih</span><input type="date" id="aDate" value="2027-03-24"></label>
+        <label id="aSaatW">Saat<input type="time" id="aSaat" value="20:00"></label>
+        <label class="wide" id="aCatW" hidden>Konusu<select id="aCat"></select></label>
+        <label class="wide" id="aYerW" hidden>Yeri<select id="aYer"></select></label>
+        <label id="aDeptW" hidden>Bölüm<select id="aDept"></select></label>
+        <label id="aYearW" hidden>Sınıf<select id="aYear"><option>1</option><option>2</option><option selected>3</option><option>4</option></select></label>
+        <div class="wide"><button class="btn" aria-pressed="true">Takvime ekle</button></div>
+      </form>
+      <div id="bosH" hidden><h3 style="margin-top:34px">Fakültelerin söylediği boş saatler</h3><div id="boslar"></div></div>
+      <h3 style="margin-top:34px">Vize haftaları</h3><p class="s">Tarihler tahmin. Fakültenin sitesinden bakıp doğru haftayı seçin; tahmin doğruysa "Tahmin" düğmesine dokunup kesinleştirin. Kesin olmayan hafta, denemelerin yaklaşık %30 kadarında bir hafta erken ya da geç sayılır.</p><div id="vizeler"></div>
+      <h3 style="margin-top:34px">Proje teslim haftaları</h3><p class="s">Tarihler tahmin; kimse yayımlamıyor. Hocalara sorup doğru haftayı seçin ya da "Tahmin" düğmesine dokunup kesinleştirin. En çok tek fakülteye yapılan etkinlikte işe yarar. Kesin olmayan hafta, denemelerin yaklaşık %50 kadarında bir hafta erken ya da geç sayılır.</p><div id="odevler"></div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <p>Resmi kaynaktan: Mühendislik ders programları, fakültenin öğrenci sayısı, akademik takvim, aylık yağışlı gün sayısı (Meteoroloji), Nenehatun, Mühendislik salonu ve stat kapasiteleri (Atatürk Üniversitesi). Bina, yol, yurt ve stadyum konumları OpenStreetMap'ten. Bayram, milli maç ve AÖF sınav tarihleri haber sitelerinden.</p>
+  <p>Tahmin: diğer fakültelerin ders programları ve öğrenci sayıları, ilgi puanları, öteki salonların kapasiteleri, kampüs durakları, fakültelerin vize ve proje teslim haftaları, özel günlerin ve kampüs şenliklerinin etkisi, vizeden sonraki rahatlama, ilk sıcak günler, derbi günleri, maça ve konsere gidenlerin sayısı ve yola çıkma saati, canlı haritadaki yürüme hızı ve derse ya da etkinliğe ne kadar erken gelindiği, etkinliklerin birbirinden öğrenci çekme payı, dersi olmadığı gün yalnızca bir etkinlik için otobüse binen öğrencilerin payı, kısa programın ilgiyi ne kadar azalttığı, günün saatinin etkisi (ders sonrası keyif, yorgunluk, öğle arası, ertesi sabahın erken dersi), duyurunun yayılma hızı, yağmurun ya da kar fırtınasının etkinlik saatine denk gelme ihtimali, o havada gelenlerin payı, değişikliği hemen duyanların payı ve stantta konuşulan öğrencinin gelme oranı, her gün aynı saatte aynı yoldan geçenlerin payı ve ikinci kez stant görenlerde kalan etki, bir fakültede yapılan duyuru turunun ulaştığı öğrenci sayısı ve etkisi. Ortak haftadaki kulüpler örnektir. Hepsi değiştirilebilir. Sağlamlık denemesinde bu tahminlerin hepsi birlikte, her denemede rastgele artırılıp azaltılır; resmi veriler sabit kalır. Fen ve Güzel Sanatlar fakültelerinin yeri haritada yaklaşık.</p>
+</footer>
+
+<script src="campus-map.js"></script>
+<script src="model.js"></script>
+<script src="timetable.js"></script>
+<script src="engine.js"></script>
+<script src="crowd.js"></script>
+<script src="pdf.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
