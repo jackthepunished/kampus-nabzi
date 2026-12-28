@@ -114,10 +114,14 @@ cv.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(-e.deltaY 
 $('zoomIn').onclick = () => zoom(1.4); $('zoomOut').onclick = () => zoom(1 / 1.4);
 $('fixStops').onclick = e => { fix = !fix; e.currentTarget.setAttribute('aria-pressed', fix); e.currentTarget.textContent = fix ? 'Sürükleyin, bitince dokunun' : 'Durakları düzelt'; draw(); };
 
-/* ---------- confidence check ---------- */
-// Runs a check a little at a time, so the page stays usable. A newer run replaces an older one.
+/* ---------- calculations ---------- */
+// They run off the page, in pool.js. Every run() starts a new turn (job), and the answers of older turns are dropped: after an await, compare job
 let job = 0;
-const slowly = (steps, done, none = () => {}) => { const me = ++job; let last = null; const go = () => { if (me !== job) return; const t = performance.now(); let x; do { x = steps.next(); if (!x.done) last = x.value; } while (!x.done && performance.now() - t < 25); if (!x.done) setTimeout(go); else if (last) done(last); else none(); }; setTimeout(go, 60); };
+const J = createJobs(M, E), Pool = createPool(J), waits = (on, ...ids) => { for (const id of ids) $(id).setAttribute('aria-busy', on); };
+// Several checks at once. Each one is shown only after those before it, so that nothing moves above the lines you are reading. list = [[name, arguments, show]]
+const checks = (list, still) => { let before = Promise.resolve(); for (const [name, args, put] of list) { const z = Pool.run(name, args, 'check'); before = Promise.all([z, before]).then(([z]) => { if (still()) put(z); }); } return before; };
+
+/* ---------- confidence check ---------- */
 const PART = { yer: ['Yer', k => M.venues.find(v => v.id === k).ad], saat: ['Saat', k => clock(+k)], gun: ['Gün', k => dayName(k)] };
 const people = (r, t) => t ? `${num(round(t.low))} ile ${num(Math.min(r.v.cap, round(t.high)))} kişi arası` : `yaklaşık ${num(round(r.people))} kişi`;
 const trustHtml = (r, t) => {
@@ -128,15 +132,17 @@ const trustHtml = (r, t) => {
   ${parts.length ? `<p class="s" style="margin-bottom:6px">Yalnızca birini değiştirince bu seçim kaç denemede önde kalıyor?</p>${parts.map(([k, p]) => `<div class="bar"><span>${PART[k][0]}</span><span><i style="width:${p.ok / t.kez * 100}%"></i></span><span>${p.ok}</span></div>`).join('')}` : ''}${open.length ? `<p style="margin-top:8px">${open.join(' ')}</p>` : ''}`;
 };
 const checkEvent = () => {
-  const r = picked, key = r && r.date + r.h + r.v.id, seen = plan.sure ||= {}, sc = plan.sc; if (!r) return;
-  const tell = () => { const all = plan.tell ||= {}; if (all[key]) return; slowly(E.announce(plan.o, r, sc), z => { all[key] = z; if (picked !== r || !$('evTell')) return; $('evTell').innerHTML = tellHtml(plan.o, r, z, promo?.stands.length); draw(); }); };
-  const stands = () => { const all = plan.stands ||= {}; if (plan.o.credit) return; if (all[key]) return tell(); slowly(E.safeStands([{ o: plan.o, r }], { staff: 3, max: 3 }, sc), z => { all[key] = z; if (picked !== r || !$('evStands')) return; promo = z; $('evStands').innerHTML = standAdvice(); draw(); tell(); }); };
-  const spare = () => { const all = plan.spare ||= {}; if (all[key]) return stands(); slowly(E.backup(plan.o, r, aftermath(sc, r.date)), z => { all[key] = z; if (picked !== r || !$('evSpare')) return; $('evSpare').innerHTML = backupHtml(r, z); stands(); }); };
-  const twin = () => { const all = plan.two ||= {}; if (key in all || !mayTwice(plan.o, r)) return spare(); slowly(E.second(plan.o, r, plan.o, sc), z => { all[key] = z; if (picked !== r || !$('evTwice')) return; $('evTwice').innerHTML = twiceHtml(plan.o, r, z, sc); spare(); }, () => { all[key] = null; if (picked === r) spare(); }); };
-  const long = () => { const all = plan.len ||= {}, put = z => { all[key] = z; if (picked !== r || !$('evLen')) return; $('evLen').innerHTML = lengthHtml(plan.o, r, z); twin(); }; if (key in all) return twin(); slowly(E.lengths(plan.o, r, plan.o, sc), put, () => put(null)); };
-  const ask = () => { const all = plan.ask ||= {}; if (all[key]) return long(); slowly(E.askFirst(plan.o, r, plan, sc), z => { all[key] = z; if (picked !== r || !$('evAsk')) return; $('evAsk').innerHTML = askHtml(plan.o, r, z); answered = ''; long(); }); };
-  if (seen[key]) return ask();
-  slowly(E.trustEvent(plan.o, r, plan, sc), t => { seen[key] = t; if (picked !== r || !$('trust')) return; $('trust').innerHTML = trustHtml(r, t); $('range').textContent = people(r, t); ask(); });
+  Pool.fresh('check'); const p = plan, r = picked, { o, sc } = p, key = r && slotKey(r); if (!r) return; const R = { rivals: p.rivals };
+  const part = (at, name, args, put) => { const all = p[at] ||= {}; return key in all ? null : [name, args, z => { all[key] = z; put(z); }]; }, html = (id, t) => { if ($(id)) $(id).innerHTML = t; };
+  checks([
+    part('sure', 'trustEvent', [o, r, R, sc], t => { html('trust', trustHtml(r, t)); $('range').textContent = people(r, t); }),
+    part('ask', 'askFirst', [o, r, R, sc], z => { html('evAsk', askHtml(o, r, z)); answered = ''; }),
+    part('len', 'lengths', [o, r, o, sc], z => html('evLen', lengthHtml(o, r, z))),
+    mayTwice(o, r) && part('two', 'second', [o, r, o, sc], z => { if (z) html('evTwice', twiceHtml(o, r, z, sc)); }),
+    part('spare', 'backup', [o, r, aftermath(sc, r.date)], z => html('evSpare', backupHtml(r, z))),
+    !o.credit && part('stands', 'safeStands', [[{ o, r }], { staff: 3, max: 3 }, sc], z => { promo = z; html('evStands', standAdvice()); draw(); }),
+    !o.credit && part('tell', 'announce', [o, r, sc], z => { html('evTell', tellHtml(o, r, z, promo?.stands.length)); draw(); })
+  ].filter(Boolean), () => plan === p && picked === r && S.tab === 'etkinlik');
 };
 
 /* ---------- what to confirm first ---------- */
@@ -210,12 +216,21 @@ const noticeText = (o, date) => { const n = E.dayDiff(o.duyuru, date), by = E.an
 
 /* ---------- events of other clubs ---------- */
 // One list for every tab: the events of the shared week, each where the common plan puts it.
-let week = null, weekKey = '';
+let week = null, weekKey = '', weekWait = null;
 const clubsNow = () => { const t = today() <= E.addDays(S.wfrom, 6) ? today() : null; return S.clubs.map(c => ({ ...c, duyuru: t })); };       // every club can start announcing today
 const weekId = () => JSON.stringify([clubsNow(), S.wfrom, S.ilgi, S.stops, S.off, S.added, S.projects, S.gunler, S.vize, S.odev, S.tarih, S.bos]);
-const theWeek = () => { const key = weekId(); if (key !== weekKey) { week = E.planWeek(clubsNow(), S.wfrom, 7, {}, S.slots.from === S.wfrom ? S.slots.at : null); weekKey = key; S.slots = { from: S.wfrom, at: Object.fromEntries(week.rows.filter(r => r.joint).map(({ o, joint: j }) => [o.id, { date: j.date, h: j.h, v: j.v.id }])) }; } return week; };
+const adopt = (W, key) => {                         // W is now the plan every tab uses
+  week = W; week.raw ||= { ...W }; week.asked = 0; weekKey = key; S.slots = { from: S.wfrom, at: Object.fromEntries(W.rows.filter(r => r.joint).map(({ o, joint: j }) => [o.id, { date: j.date, h: j.h, v: j.v.id }])) }; save(); return W;
+};
+const weekArgs = () => [clubsNow(), S.wfrom, 7, {}, S.slots.from === S.wfrom ? S.slots.at : null], weekNow = () => { const key = weekId(); return key === weekKey ? week : adopt(E.planWeek(...weekArgs()), key); };
+const theWeek = () => {
+  const key = weekId(); if (key === weekKey) return Promise.resolve(week); if (weekWait?.key === key) return weekWait.p; Pool.fresh('week');
+  const me = weekWait = { key }; me.p = Pool.run('planWeek', weekArgs(), 'keep').then(W => { if (weekWait === me) weekWait = null; return weekId() === key && weekKey !== key ? adopt(W, key) : theWeek(); }); return me.p;
+};
+// Before scene() is used for days from .. from + days: the week must be known if they, or the days a backup plan looks at, touch it
+const needWeek = (from, days) => E.dayDiff(from, S.wfrom) > days + 10 || E.dayDiff(S.wfrom, from) > 8 ? null : theWeek();
 // Only when the days in question touch that week: other dates need no calculation
-const clubEvents = (from, days) => E.dayDiff(from, S.wfrom) > days || E.dayDiff(S.wfrom, from) > 7 ? [] : theWeek().rows.filter(r => r.joint).map(({ o, joint: j }) => ({ id: o.id, ad: o.ad, cat: o.cat, target: o.target, dur: o.dur, promo: o.promo, duyuru: o.duyuru, date: j.date, h: j.h, v: j.v.id }));
+const clubEvents = (from, days) => E.dayDiff(from, S.wfrom) > days || E.dayDiff(S.wfrom, from) > 7 ? [] : weekNow().rows.filter(r => r.joint).map(({ o, joint: j }) => ({ id: o.id, ad: o.ad, cat: o.cat, target: o.target, dur: o.dur, promo: o.promo, duyuru: o.duyuru, date: j.date, h: j.h, v: j.v.id }));
 const scene = (kar, from, days) => ({ ...(kar ? { kar: 1 } : {}), camp: clubEvents(from, days) });
 // An event of the list that is checked in another tab must not compete with itself, and keeps its own promotion unless that tab has set one.
 // self already set = the same event, now tried at another place or hour
@@ -226,11 +241,13 @@ document.addEventListener('click', e => { if (!e.target.closest?.('[data-week]')
 const meet = (a, b) => a === 'all' || b === 'all' || a === b || a.startsWith(b + ':') || b.startsWith(a + ':');       // do the two audiences share students?
 
 /* ---------- the organiser's own date ---------- */
-let ownRun = 0, ownKey = '', ownEvent = null, ownAsk = null;
+let ownKey = '', ownEvent = null, ownAsk = null;       // ownKey = the choice whose answer is on the page, with all its checks
 const halls = () => { const l = M.venues.filter(v => v.fit[S.qcat]); if (!l.some(v => v.id === S.qv)) S.qv = l[0].id; $('qv').innerHTML = opts(l.map(v => [v.id, v.ad])); $('qv').value = S.qv; };
-const runOwn = () => {
-  halls(); const key = JSON.stringify([S.qcat, S.qtarget, S.qdur, S.qdate, S.qh, S.qv, S.qself, S.ilgi, S.stops, S.off, S.added, S.projects, S.gunler, S.vize, S.odev, S.tarih, S.bos, S.clubs, S.wfrom, told(S.qdate)]), id = ++ownRun; if (key === ownKey) return;
-  $('qTitle').textContent = 'Hesaplanıyor'; setTimeout(() => { if (id !== ownRun) return; showOwn(); ownKey = key; }, 30);
+const runOwn = async () => {
+  halls(); const key = JSON.stringify([S.qcat, S.qtarget, S.qdur, S.qdate, S.qh, S.qv, S.qself, S.ilgi, S.stops, S.off, S.added, S.projects, S.gunler, S.vize, S.odev, S.tarih, S.bos, S.clubs, S.wfrom, told(S.qdate)]), me = job; if (key === ownKey) return; ownKey = '';
+  $('qTitle').textContent = 'Hesaplanıyor'; waits(true, 'qOut'); await needWeek(E.addDays(S.qdate, -7), 15); if (me !== job) return;
+  const o = { cat: S.qcat, target: S.qtarget, dur: +S.qdur, env: 'any', self: S.qself, duyuru: told(S.qdate) }, v = M.venues.find(q => q.id === S.qv), sc = scene(false, E.addDays(S.qdate, -7), 15); Object.assign(o, itself(o, S.qdate, +S.qh, S.qv, sc));
+  const z = await Pool.run('own', [o, { date: S.qdate, h: +S.qh, v }, sc]); if (me !== job) return; waits(false, 'qOut'); ownEvent = o; await showOwn(o, sc, z); if (me === job) ownKey = key;
 };
 const badSky = c => c.cold ? 'Kar fırtınası' : 'Yağmur';
 // midterm weeks: which faculties of the audience sit exams on day c, in words. A guess may be a week off, so a day next to one deserves a word too
@@ -256,16 +273,16 @@ const WHY = {
   kulup: w => `<b>${esc(w.e.ad)}</b>, ${dayName(w.e.date)} ${clock(w.e.h)}: aynı öğrenciler`, haftasonu: () => '<b>Hafta sonu</b>: çoğu öğrenci tek bir etkinlik için kampüse gelmez', keyif: (w, c) => `<b>Saat erken</b>: ${c.ders && !c.weekend ? 'çoğu öğrencinin dersi bitmemiş, ' : ''}bu tür etkinlik akşam tutuyor`, mesai: () => '<b>Geç saat</b>: bu tür etkinlik gündüz tutuyor', ogun: () => '<b>Yemek saati</b> değil',
   erken: () => '<b>Sabah erken</b>: dersi olmayan öğrenci o saatte zor gelir', yorgun: () => '<b>Uzun ders günü</b>: öğrenciler yorgun', ogle: () => '<b>Öğle arası</b>: kimi öğrencinin tek yemek arası', sabah: () => '<b>Ertesi sabah erken ders var</b>: geç dönmek istemezler', salon: w => w.dolu ? '<b>Salon küçük</b>: ilgilenenlerin hepsi sığmaz' : w.fit < .8 ? '<b>Salon</b> bu tür etkinliğe pek uygun değil' : '<b>Salon</b>: daha yakın ya da daha büyük bir yer var' };
 // Every number is the middle one of the confidence trials: the best case would promise too much, and a slot keeps its number when you switch to it
-const weigh = (o, A, sc = {}, hourly = false) => {       // hourly = also the other hours of that day
-  const { x, one } = A, days = A.days.filter(d => d.r), times = A.hours.filter(t => t.h % 1 === 0 || t.h === x.h || t.h === A.fix?.h), list = [x, A.best, A.fix, one.saat, one.salon, one.gun, ...days.map(d => d.r), ...(hourly ? times.map(t => t.r) : [])].filter(Boolean), T = new Map(E.trustOwn(o, x, list, sc).map((t, i) => [list[i], t]));
+const weigh = ({ A, T: all }) => {
+  const { x } = A, days = A.days.filter(d => d.r), { times, list } = J.shown(A), T = new Map(list.map((r, i) => [r, all[i]]));
   const val = r => Math.min(r.v.cap, round(T.get(r).n)), me = val(x), plus = r => val(r) - me, enough = Math.max(5, me * .05), worth = r => plus(r) >= enough && T.get(r).ok >= .7 * T.get(r).kez, cost = plus(A.best), good = !A.fix || !worth(A.best) || !worth(A.fix);   // a change must also win in 70% of the trials
   return { T, days, times, val, me, plus, enough, worth, cost, good };
 };
-const showOwn = () => {
-  const o = { cat: S.qcat, target: S.qtarget, dur: +S.qdur, env: 'any', self: S.qself, duyuru: told(S.qdate) }, v = M.venues.find(q => q.id === S.qv), sc = scene(false, E.addDays(S.qdate, -7), 15); Object.assign(o, itself(o, S.qdate, +S.qh, S.qv, sc)); ownEvent = o; const A = E.ownDate(o, { date: S.qdate, h: +S.qh, v }, sc);
+const showOwn = (o, sc, Z) => {                     // Z = the answer of the job 'own'
+  const { A } = Z;
   if (o.duyuru > S.qdate) { $('qTitle').textContent = 'Bu tarih duyurudan önce'; $('qOut').innerHTML = `<p>Duyuruya ${dayName(o.duyuru)} günü başlıyorsunuz. Daha sonraki bir gün seçin ya da duyuruya daha erken başlayın.</p>`; return; }
   if (!A || !A.best) { const e = E.day(S.qdate).ext.find(q => q.bina) || E.fest(E.day(S.qdate)).find(q => q.yer === S.qv); $('qTitle').textContent = 'Bu salon o gün kullanılamıyor'; $('qOut').innerHTML = `<p>${e ? esc(e.ad) + '.' : 'Bu etkinlik bu salonda yapılamaz.'} Başka bir salon ya da gün seçin.</p>`; return; }
-  const { x, one, why, taken } = A, { T, days, times, val, me, plus, enough, worth, cost, good } = weigh(o, A, sc, true);
+  const { x, one, why, taken } = A, { T, days, times, val, me, plus, enough, worth, cost, good } = weigh(Z);
   const what = r => [r.date !== x.date && dayName(r.date), r.h !== x.h && clock(r.h), r.v !== x.v && esc(r.v.ad)].filter(Boolean).join(', '), keeps = r => { const l = [r.date === x.date && 'gün', r.h === x.h && 'saat', r.v === x.v && 'salon'].filter(Boolean); return l.length ? l.join(' ve ').replace(/^./, c => c.toLocaleUpperCase('tr')) + ' aynı kalır' : 'Gün, saat ve salon değişir'; };
   const use = r => `<button class="btn" data-use="${r.date}|${r.h}|${r.v.id}">Bunu dene</button>`, sure = r => { const t = T.get(r); return `Tahminleri değiştirdiğimiz ${t.kez} denemeden ${t.ok} tanesinde daha çok kişi getirdi.`; };
   const toPlan = r => `<button class="btn" data-plan="${r.date}|${r.h}|${r.v.id}">Planı yazdır</button> <button class="btn" data-live="${r.date}|${r.h}|${r.v.id}">Haritada izle</button>`;
@@ -291,13 +308,18 @@ const showOwn = () => {
     $('qOut').insertAdjacentHTML('beforeend', `<section class="told"><h3>Duyuruya ne zaman başlamalı?</h3><p>${ok ? '' : '<b>Süre kısa.</b> '}${t}</p>${bars(rows)}</section>`);
   }
   $('qOut').insertAdjacentHTML('beforeend', '<section id="qTell" class="told" hidden></section>' + campNote(o, sc));
-  if (!taken) {                                    // first a second session, then the backup plan and who to announce to
-    const id = ownRun, put = (k, h) => { if (id !== ownRun || !$(k)) return false; if (h) { $(k).innerHTML = h; $(k).hidden = false; } return true; }, tell = () => slowly(E.announce(o, x, sc), z => put('qTell', tellHtml(o, x, z))), spare = () => slowly(E.backup(o, x, aftermath(sc, x.date)), z => { if (put('qSpare', backupHtml(x, z))) tell(); }, () => { if (id === ownRun) tell(); });
-    const at = good ? x : A.fix, twin = () => { if (mayTwice(o, x)) slowly(E.second(o, x, { from: E.addDays(x.date, -7), days: 15 }, sc), z => { if (put('qTwice', twiceHtml(o, x, z, sc))) spare(); }, () => { if (id === ownRun) spare(); }); else spare(); };
-    ownAsk = null; $('qAsk').innerHTML = askHtml(o, at, null, x); slowly(E.askFirst({ ...o, from: E.addDays(x.date, -7), days: 15 }, at, { rivals: A.rivals, mine: x }, sc), z => { if (id !== ownRun) return; ownAsk = { o, at, z }; $('qAsk').innerHTML = askHtml(o, at, z, x); answered = ''; const say = z => { if (id !== ownRun) return; $('qLen').innerHTML = lengthHtml(o, at, z); twin(); }; slowly(E.lengths(o, at.byFac ? at : E.attend(o, at.c || E.day(at.date, sc), at.h, at.v, true), { from: at.date, days: 1, venue: at.v.id }, sc), say, () => say(null)); });
-    $('qLen').innerHTML = lengthHtml(o, at);
+  let rest = null; if (!taken) {
+    const run = job, put = (k, h) => { if (h) { $(k).innerHTML = h; $(k).hidden = false; } }, at = good ? x : A.fix; ownAsk = null; $('qAsk').innerHTML = askHtml(o, at, null, x); $('qLen').innerHTML = lengthHtml(o, at);
+    rest = checks([
+      ['askFirst', [{ ...o, from: E.addDays(x.date, -7), days: 15 }, at, { rivals: A.rivals, mine: x }, sc], z => { ownAsk = { o, at, z }; $('qAsk').innerHTML = askHtml(o, at, z, x); answered = ''; }],
+      ['lengths', [o, at.byFac ? at : E.attend(o, at.c || E.day(at.date, sc), at.h, at.v, true), { from: at.date, days: 1, venue: at.v.id }, sc], z => $('qLen').innerHTML = lengthHtml(o, at, z)],
+      mayTwice(o, x) && ['second', [o, x, { from: E.addDays(x.date, -7), days: 15 }, sc], z => z && put('qTwice', twiceHtml(o, x, z, sc))],
+      ['backup', [o, x, aftermath(sc, x.date)], z => z && put('qSpare', backupHtml(x, z))],
+      ['announce', [o, x, sc], z => z && put('qTell', tellHtml(o, x, z))]
+    ].filter(Boolean), () => run === job);
   } else $('qAsk').hidden = $('qLen').hidden = true;
   for (const box of $('qOut').querySelectorAll('.scroll')) { const b = box.querySelector('.me'); box.scrollLeft = b ? b.offsetLeft - box.offsetLeft - (box.clientWidth - b.clientWidth) / 2 : 0; }      // on a phone, start at the chosen day and hour
+  return rest;
 };
 const ownOpts = () => ({ cat: S.qcat, target: S.qtarget, dur: +S.qdur, env: 'any', promo: ownEvent.promo, self: ownEvent.self });
 $('qOut').onclick = e => {
@@ -314,7 +336,12 @@ const shade = v => `color-mix(in oklab, var(--teal) ${Math.round(6 + 94 * v)}%, 
 const facName = id => M.faculties.find(f => f.id === id).ad;
 let plan = null, promo = null;
 const same = (a, b) => a && b && a.date === b.date && a.h === b.h && a.v.id === b.v.id;
-const runEvent = () => { const o = eventOpts(); const sc = scene(S.kar, o.from, o.days); plan = E.planEvent(o, sc); plan.o = o; plan.sc = sc; plan.mid = new Map(); picked = plan.top[0] || null; showEvent(); };
+let want = null;                                     // the option to show once the plan is there, instead of the first one: { date, h, v }
+const runEvent = async () => {
+  const me = job, to = want, o = eventOpts(); want = null; waits(true, 'picks', 'detail', 'grid'); if (!plan) $('picks').innerHTML = '<li class="s" style="padding:12px 0">Hesaplanıyor</li>';
+  await needWeek(o.from, o.days); if (me !== job) return; const sc = scene(S.kar, o.from, o.days), { p, list, T } = await Pool.run('event', [o, sc]); if (me !== job) return; waits(false, 'picks', 'detail', 'grid');
+  plan = p; plan.o = o; plan.sc = sc; plan.mid = new Map(list.map((r, i) => [slotKey(r), T[i]])); picked = to && E.attend(o, E.day(to.date, sc), to.h, M.venues.find(q => q.id === to.v), true) || plan.top[0] || null; showEvent();
+};
 // The middle, low and high number of people of some options in the confidence trials: the same numbers as in the date tab and on the printed plan
 const slotKey = r => r.date + r.h + r.v.id, seats = (r, n) => Math.min(r.v.cap, round(n));
 const middle = list => { const l = list.filter(r => r && !plan.mid.has(slotKey(r))); if (l.length) E.trustOwn(plan.o, l[0], l, plan.sc).forEach((t, i) => plan.mid.set(slotKey(l[i]), t)); return r => plan.mid.get(slotKey(r)); };
@@ -336,7 +363,7 @@ const showEvent = () => {
   $('detail').innerHTML = picked ? detail(picked) : ''; draw();
   checkEvent();
   $('detail').querySelectorAll('[data-toplan]').forEach(b => b.onclick = () => openPlan(eventOpts(), picked.date, picked.h, picked.v.id, S.kar));
-  $('detail').onclick = e => { const l = e.target.closest('[data-len]'); if (l) { const [dur, d, h, v] = l.dataset.len.split('|'); S.dur = +dur; fill(); run(); picked = E.attend(plan.o, E.day(d, plan.sc), +h, M.venues.find(q => q.id === v), true) || picked; return showEvent(); } const w = e.target.closest('[data-answer]'); if (w) { const to = answer(plan.o, picked, plan.ask[slotKey(picked)], w.dataset.answer); run(); if (to) { picked = E.attend(plan.o, E.day(to.date, plan.sc), to.h, to.v, true); showEvent(); } return; } const b = e.target.closest('[data-two]'); if (b) { const [d, h] = b.dataset.two.split('|'); openPlan(eventOpts(), picked.date, picked.h, picked.v.id, S.kar, { date: d, h: +h }); } };
+  $('detail').onclick = e => { const l = e.target.closest('[data-len]'); if (l) { const [dur, d, h, v] = l.dataset.len.split('|'); S.dur = +dur; fill(); want = { date: d, h: +h, v }; return run(); } const w = e.target.closest('[data-answer]'); if (w) { const to = answer(plan.o, picked, plan.ask[slotKey(picked)], w.dataset.answer); want = to && { date: to.date, h: to.h, v: to.v.id }; return run(); } const b = e.target.closest('[data-two]'); if (b) { const [d, h] = b.dataset.two.split('|'); openPlan(eventOpts(), picked.date, picked.h, picked.v.id, S.kar, { date: d, h: +h }); } };
   $('detail').querySelectorAll('[data-tolive]').forEach(b => b.onclick = () => openLive(eventOpts(), picked.date, picked.h, picked.v.id, S.kar));
   $('detail').querySelectorAll('[data-high]').forEach(b => b.onclick = () => { picked = [...plan.top, plan.high][b.dataset.high]; showEvent(); });
   $('detail').querySelectorAll('[data-theme2]').forEach(b => b.onclick = () => { S.cat2 = b.dataset.theme2; fill(); run(); });
@@ -427,24 +454,21 @@ const detail = r => {
 const squeeze = () => { const s = $('sheet'), over = () => s.scrollHeight > s.clientHeight, li = [...s.querySelectorAll('li.ok')].slice(1); s.className = ''; li.forEach(l => l.hidden = false); if (over()) s.className = 'tight'; while (over() && li.length) li.pop().hidden = true; };
 const longDay = d => E.parse(d).toLocaleDateString('tr-TR', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' });
 const openPlan = (o, date, h, v, kar, two) => { S.sheet = { o, date, h, v, kar: !!kar, back: S.tab, ...(two ? { two } : {}) }; show('plan'); scrollTo(0, 0); try { history.replaceState(null, '', '#plan'); } catch {} };
-let planRun = 0;
-const runPlan = () => { $('pname').value = S.pname; $('porg').value = S.porg; $('sheet').innerHTML = '<p>Hazırlanıyor</p>'; const id = ++planRun; setTimeout(() => { if (id === planRun && S.tab === 'plan') showPlan(); }, 30); };
+const runPlan = async () => { const me = job; $('pname').value = S.pname; $('porg').value = S.porg; $('planGo').hidden = true; $('sheet').innerHTML = '<p>Hazırlanıyor</p>'; await needWeek(E.addDays(S.sheet.date, -7), 15); if (me === job) await showPlan(() => me === job); };
 const planNames = () => { const n = S.pname.trim(), h = $('shName'); if (!h) return; h.textContent = n || M.cats[S.sheet.o.cat].ad + ' etkinliği'; h.className = h.textContent.length > 34 ? 'long' : ''; $('shOrg').textContent = S.porg.trim(); $('shOrg').hidden = !S.porg.trim(); squeeze(); };
-const showPlan = () => {
-  const { date, h, kar } = S.sheet, sc = scene(kar, E.addDays(date, -7), 15), o = itself({ ...S.sheet.o, duyuru: told(date) }, date, h, S.sheet.v, sc), v = M.venues.find(q => q.id === S.sheet.v), A = E.ownDate(o, { date, h, v }, sc), no = !A || A.taken;
-  $('planGo').hidden = no; if (no) { $('sheet').innerHTML = `<p>${A ? `Bu salon o saatte dolu: ${esc(A.taken.ad)}, ${hoursOf(A.taken)}.` : o.duyuru > date ? 'Bu tarih duyurudan önce.' : 'Bu salon o gün kullanılamıyor.'} Geri dönüp başka bir salon ya da gün seçin.</p>`; return; }
-  const { x } = A, { T, days, val, me, cost, good } = weigh(o, A, sc), t = T.get(x), mx = Math.max(1, ...days.map(d => val(d.r)));
+const showPlan = async still => {
+  const { date, h, kar } = S.sheet, sc = scene(kar, E.addDays(date, -7), 15), o = itself({ ...S.sheet.o, duyuru: told(date) }, date, h, S.sheet.v, sc), v = M.venues.find(q => q.id === S.sheet.v), z0 = await Pool.run('own', [o, { date, h, v }, sc]); if (!still()) return; const { A } = z0, no = !A || A.taken;
+  if (no) { $('sheet').innerHTML = `<p>${A ? `Bu salon o saatte dolu: ${esc(A.taken.ad)}, ${hoursOf(A.taken)}.` : o.duyuru > date ? 'Bu tarih duyurudan önce.' : 'Bu salon o gün kullanılamıyor.'} Geri dönüp başka bir salon ya da gün seçin.</p>`; return; }
+  const { x } = A, { T, days, val, me, cost, good } = weigh(z0), t = T.get(x), mx = Math.max(1, ...days.map(d => val(d.r)));
   // two sessions: the numbers of both together, in the order of the calendar
-  const T2 = S.sheet.two && E.pair(o, { date, h }, S.sheet.two, v, sc), z2 = T2 && { T: T2, sure: E.trustSecond(o, T2, sc) }, two = z2 && inOrder(z2), sum = two ? two[0].n + two[1].n : me, fill = Math.round(sum / v.cap / (two ? 2 : 1) * 100);
+  // the backup plan: with two sessions the other session is the way out, everybody who can come to it comes to that one
+  const T2 = S.sheet.two && E.pair(o, { date, h }, S.sheet.two, v, sc), run = (go, ...a) => go ? Pool.run(...a) : null;
+  const [sure2, P, L, Z, Q, alone] = await Promise.all([run(T2, 'trustSecond', [o, T2, sc]), run(!o.credit, 'safeStands', [T2 ? [T2.a, T2.b].map((q, i) => ({ o, r: { ...q, demand: T2.want[i] } })) : [{ o, r: x }], { staff: 3, max: 3 }, sc]), run(!o.credit, 'announce', [o, T2 ? { ...T2.a, demand: T2.want[0] } : x, sc]), run(!T2, 'backup', [o, x, aftermath(sc, date)]), run(!T2, 'askFirst', [{ ...o, from: E.addDays(date, -7), days: 15 }, x, { rivals: A.rivals }, sc]), run(T2, 'trustOwn', [o, T2?.a, [T2?.a, T2?.b], sc])]); if (!still()) return;
+  const z2 = T2 && { T: T2, sure: sure2 }, two = z2 && inOrder(z2), sum = two ? two[0].n + two[1].n : me, fill = Math.round(sum / v.cap / (two ? 2 : 1) * 100);
   const mix = {}; if (two) [T2.a, T2.b].forEach((q, i) => { for (const f in q.byFac) mix[f] = (mix[f] || 0) + q.byFac[f] * T2.n[i] / q.demand; }); const facs = Object.entries(two ? mix : x.byFac).sort((a, b) => b[1] - a[1]).filter(f => f[1] >= 1).slice(0, 5), whole = two ? T2.people : x.people, list = two ? [T2.a, T2.b].map((q, i) => ({ o, r: { ...q, demand: T2.want[i] } })) : [{ o, r: x }], nth = i => two[0].r === list[i].r || two[0].r.date === list[i].r.date && two[0].r.h === list[i].r.h ? 1 : 2, start = two ? two[0].r.date : date, told2 = two ? two[0].r.heard : x.heard;
-  let P = null; if (!o.credit) for (const q of E.safeStands(list, { staff: 3, max: 3 }, sc)) if (q) P = q;
-  let L = null; if (!o.credit) for (const q of E.announce(o, list[0].r, sc)) if (q) L = q;
   const first3 = L?.list.filter(q => q.go) || [], tours = !first3.length ? '' : `<p>Önce ${first3.length > 1 ? 'bu fakültelere' : 'bu fakülteye'} gidin: ${first3.map(q => `<b>${esc(q.f.ad)}</b> (${dayName(q.date)} ${clock(q.h)})`).join(', ')}.${L.boards.length && !P?.stands.some(s => s.ad === L.boards[0].ad) ? ` Ortak afiş yeri: ${esc(L.boards[0].ad)}.` : ''}</p>`;
   const all = reasons(o, x, days.flatMap(d => d.c.ext), sc).filter(([, w]) => !w.startsWith('Mekânın yalnızca') && !w.startsWith('Duyuru için yeterli') && !((two || fill < 97) && w.startsWith('Salon dolar'))), b = A.best, first = good ? [1, 'Bir hafta öncesi ve sonrasındaki en iyi seçeneklerden biri.'] : [0, `En iyi seçenek yaklaşık ${num(cost)} kişi fazla getirir: ${dayName(b.date)} ${clock(b.h)}, ${esc(b.v.ad)}.`], bad = all.filter(w => !w[0]).slice(0, 4), why = [two && pays(z2) ? [1, `İkinci seans yaklaşık ${num(sum - Math.min(v.cap, round(z2.sure.one[0])))} kişi ekler. Tek seansta ${num(Math.min(v.cap, round(z2.sure.one[0])))} kişi gelirdi.`] : first, ...all.filter(w => w[0]).slice(0, 5 - bad.length), ...bad];
-  // backup plan. With two sessions the other session is the way out: everybody who can come to it comes to that one
-  let Z = null; if (!two) for (const q of E.backup(o, x, aftermath(sc, date))) if (q) Z = q;
-  let Q = null; if (!two) for (const q of E.askFirst({ ...o, from: E.addDays(date, -7), days: 15 }, x, { rivals: A.rivals }, sc)) Q = q;
-  const alone = two && E.trustOwn(o, T2.a, [T2.a, T2.b], sc), lone = q => seats(q.r, alone[q.r === T2.a ? 0 : 1].n), spare = Z ? riskRows(x, Z) : [];
+  const lone = q => seats(q.r, alone[q.r === T2.a ? 0 : 1].n), spare = Z ? riskRows(x, Z) : [];
   const spareText = two ? `<p>Bir seans yapılamazsa herkesi ötekine çağırın: 1. seansa yaklaşık <b>${num(lone(two[0]))}</b>, 2. seansa <b>${num(lone(two[1]))}</b> kişi gelir.</p>` : `<table class="shr">${spare.map(q => `<tr><td><b>${q.ad}</b>${q.sans ? ` %${q.sans}` : ''}</td><td>${q.yap}${q.yoksa ? `<small>Erteleyemezseniz: ${q.yoksa.yap.replace(/^./, c => c.toLocaleLowerCase('tr'))}, ${num(q.yoksa.n)}&nbsp;kişi</small>` : ''}</td><td>${num(q.n)} kişi</td><td>${q.go ? 'Karar: ' + dayName(q.son) : ''}</td></tr>`).join('')}</table>`;
   $('sheet').innerHTML = `<div class="sh0"><span>Etkinlik planı</span><span>Kampüs nabzı ile hazırlandı</span></div>
   <h1 id="shName"></h1><p class="shx"><b id="shOrg"></b><span>${M.cats[o.cat].ad}${o.cat2 ? ' ve ' + M.cats[o.cat2].ad.toLocaleLowerCase('tr') : ''}${o.paid ? ', biletli' : ''}</span><span>Kime: ${esc(targetName(o.target))}</span></p>
@@ -457,7 +481,7 @@ const showPlan = () => {
   <section><h2>Aksilik olursa</h2>${spareText}${Q ? askLine(o, x, Q) : ''}</section>
   <div class="shs"><div>Düzenleyen, imza</div><div>Fakülte onayı</div></div>
   <p class="she">Katılım sayıları tahmindir: tahminler ${t.kez} kez rastgele değiştirildi, ortadaki sonuç yazıldı. Hackathon prototipi, üniversitenin resmi belgesi değildir.</p>`;
-  planNames(); fitPlan();
+  $('planGo').hidden = false; planNames(); fitPlan();
 };
 const fitPlan = () => { const w = $('paper').parentNode.clientWidth; $('paper').style.setProperty('--k', Math.min(1, w / 794)); };
 for (const k of ['pname', 'porg']) $(k).oninput = e => { S[k] = e.target.value; planNames(); save(); };
@@ -477,8 +501,8 @@ $('planPdf').onclick = async () => {
 const tried = new Map();
 const runStand = () => {
   const o = { date: S.sdate, cat: S.scat, target: S.starget, staff: +S.staff }, sc = S.skar ? { kar: 1 } : {}, days = [...Array(7).keys()].map(i => E.addDays(S.sdate, i)), key = d => JSON.stringify([d, o.cat, o.target, o.staff, S.skar, S.ilgi, S.stops, S.off, S.added, S.projects, S.gunler, S.vize, S.odev, S.tarih, S.bos]);
-  if (tried.size > 80) tried.clear(); const p = E.planStand(o, sc), now = () => { const z = days.map(d => tried.get(key(d))); stand = z[0] || { ...p, seq: p.seq.map(() => ({ m: 'kapali' })), shifts: [], wait: 1 }; showStand(days, z); };
-  now(); slowly(function* () { for (const d of days) { if (tried.has(key(d))) continue; let z; for (const q of E.safeStand({ ...o, date: d }, sc, d === o.date ? p : undefined)) { if (q) z = q; yield 1; } tried.set(key(d), z); if (S.tab === 'stant') now(); yield 1; } }(), () => {});
+  const c = E.day(S.sdate, sc), F = E.flow(c, S.scat, S.starget), now = () => { const z = days.map(d => tried.get(key(d))); stand = z[0] ? { ...z[0], F } : { c, F, seq: Array.from({ length: E.SLOTS }, () => ({ m: 'kapali' })), shifts: [], wait: 1 }; showStand(days, z); };
+  if (tried.size > 80) tried.clear(); now(); for (const d of days) if (!tried.has(key(d))) Pool.run('safeStand', [{ ...o, date: d }, sc]).then(z => { tried.set(key(d), z); if (S.tab === 'stant') now(); });
 };
 const joined = l => l.reduce((a, [from, to]) => { if (a.at(-1)?.[1] === from) a.at(-1)[1] = to; else a.push([from, to]); return a; }, []);
 // What to do in bad weather: go on, open for some hours only, or wait for a better day of the seven
@@ -492,7 +516,7 @@ const showStand = (days, all) => {
   const sit = E.sitting(c, S.starget); if (sit.facs.length && !c.weekend && !c.hol) note.push(`Vize haftası: ${facNames(sit.facs)}. Orada ders yok, yalnızca sınavı olanlar geliyor.`);
   for (const e of E.fest(c)) note.push(`${esc(e.ad)}, ${esc(hallName(e.yer))}: oraya giden yollar daha kalabalık.`);
   if (c.ram && S.scat === 'yemek') note.push('Ramazan: gündüz yemek standı çalışmaz.'); if (c.snow) note.push('Kar: kimse dışarıda durmak istemez.');
-  const t = p.sure, open = p.shifts.some(s => s.m !== 'kapali'), best = done && E.betterDay(all, p);
+  const t = p.sure, open = p.shifts.some(s => s.m !== 'kapali'), best = done && E.betterDay(all, all[0]);
   $('standOut').innerHTML = `<h3>${dayName(S.sdate)} planı</h3>${note.length ? `<p>${note.join(' ')}</p>` : ''}
   ${p.wait ? '<p class="s">Plan farklı tahminlerle deneniyor.</p>' : !open ? '<p><b>Bu gün stant açmayın.</b> Aşağıdan daha iyi bir gün seçin.</p>' : `<div class="vs"><div><span class="big">${num(round(p.total))}</span> temas<br><small>${p.hours.toLocaleString('tr-TR')} görevli saatiyle, bu plan. Kötü ihtimalle ${num(round(p.low))}</small></div><div><span class="big">${num(round(p.naive.total))}</span> temas<br><small>${p.naive.hours} görevli saatiyle, yemekhane önünde 09:00 - 17:00 sabit stant</small></div></div>
   ${t && S.starget === 'all' ? `<p><b>${t.ok >= .85 * t.kez ? 'Sağlam plan.' : t.ok >= .7 * t.kez ? 'Oldukça sağlam.' : 'Belirsiz plan.'}</b> Tahminleri ve havayı değiştirdiğimiz ${t.kez} denemeden ${t.ok} tanesinde sabit stanttan daha verimli: görevli saati başına ${x(t.half)} kat temas, çoğunda ${x(t.low)} ile ${x(t.high)} arası.</p>` : ''}
@@ -517,7 +541,7 @@ $('band').onclick = e => { const w = $('band').clientWidth, l = w > 500 ? 92 : 0
 /* ---------- live campus ---------- */
 const Q = createCrowd(M, E), GOAL = { ders: 'Derse', ara: 'Yemekhane, kütüphane, kafe', ev: 'Eve ya da şehre', etkinlik: 'Etkinliğe' }, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SCENES = [['Normal gün', '2027-03-24', false], ['Şehirde konser', '2027-03-19', false], ['Kar fırtınası', '2027-03-24', true], ['Vize haftası', '2027-03-30', false], ['Bayram', '2027-03-09', false], ['Üniversite şenliği', '2027-05-26', false], ['Kulüp etkinlikleri', '', false]];
-const busyDay = () => { const n = {}; for (const r of theWeek().rows) if (r.joint) n[r.joint.date] = (n[r.joint.date] || 0) + 1; return Object.keys(n).sort((a, b) => n[b] - n[a] || (a < b ? -1 : 1))[0] || S.wfrom; };   // the day of the shared week with the most events
+const busyDay = () => { const n = {}; for (const r of weekNow().rows) if (r.joint) n[r.joint.date] = (n[r.joint.date] || 0) + 1; return Object.keys(n).sort((a, b) => n[b] - n[a] || (a < b ? -1 : 1))[0] || S.wfrom; };   // the day of the shared week with the most events
 let live = null, liveKey = '', lt = 8.5, going = 0, lastFrame = 0, said = 0, spot = null, who = null, seen = [], back = null, backKey = '', outlines = null, band2 = '';
 $('lcat').innerHTML = opts(catOpts, 'Etkinlik yok'); $('lh').innerHTML = opts([...Array(27).keys()].map(i => [9 + i / 2, clock(9 + i / 2)]));
 $('lwho').innerHTML = `<option value="">Herkes</option><optgroup label="Öğrenci tipi">${opts(E.TYPES.map(t => ['t:' + t, M.types[t].ad]))}</optgroup><optgroup label="Fakülte">${opts(M.faculties.map(f => ['f:' + f.id, f.ad]))}</optgroup>`;
@@ -530,16 +554,21 @@ const yearOf = s => s.dept ? `${s.dept} ${s.year}. sınıf${{ evening: ', ikinci
 const liveHalls = () => { const l = M.venues.filter(v => !S.lcat || v.fit[S.lcat]); if (!l.some(v => v.id === S.lv)) S.lv = l[0].id; $('lv').innerHTML = opts(l.map(v => [v.id, v.ad])); $('lv').value = S.lv; $('lv').disabled = $('lh').disabled = !S.lcat; };
 const mine = g => !S.lwho || (S.lwho[0] === 't' ? g.type : g.s.fac.id) === S.lwho.slice(2);
 
-const runLive = () => {
+let aim = null;                                      // the event another tab wants to watch
+const runLive = async () => {
+  const me = job, to = aim, first = !live; aim = null;
   liveHalls(); const key = JSON.stringify([S.ldate, S.lcat, S.lh, S.lv, S.lkar, S.lopt, S.ilgi, S.stops, S.off, S.added, S.projects, S.gunler, S.vize, S.odev, S.tarih, S.bos, S.clubs, S.wfrom, told(S.ldate)]);
   if (key !== liveKey) {
+    if (!live) put('lTitle', 'Hesaplanıyor'); await needWeek(S.ldate, 1); if (me !== job) return;
     const sc = scene(S.lkar, S.ldate, 1), c = E.day(S.ldate, sc), o = itself({ cat: S.lcat, target: 'all', dur: 2, env: 'any', ...S.lopt, duyuru: told(S.ldate) > S.ldate ? null : told(S.ldate) }, S.ldate, S.lh, S.lv, sc), v = M.venues.find(q => q.id === S.lv), r = S.lcat ? E.attend(o, c, S.lh, v, true) : null;
-    const n = r ? Math.min(v.cap, round(E.trustOwn(o, r, [r], sc)[0].n)) : 0;      // the same middle number as in the date tab
     // the other clubs that day, with the audience that is left when everybody's events are known
     const rest = sc.camp.filter(e => e.id !== o.self), all = { ...sc, camp: r ? [...rest, { ...o, id: 'me', date: S.ldate, h: S.lh, v: S.lv }] : rest }, cd = E.day(S.ldate, all);
-    const clubs = rest.filter(e => e.date === S.ldate).map(e => { const q = { ...e, env: 'any', self: e.id }, w = M.venues.find(x => x.id === e.v), k = E.attend(q, cd, e.h, w, true); return k && { o: q, r: k, n: Math.min(w.cap, round(E.trustOwn(q, k, [k], all)[0].n)), ad: e.ad }; }).filter(Boolean);
+    const clubs = rest.filter(e => e.date === S.ldate).map(e => { const q = { ...e, env: 'any', self: e.id }, w = M.venues.find(x => x.id === e.v), k = E.attend(q, cd, e.h, w, true); return k && { o: q, r: k, ad: e.ad }; }).filter(Boolean);
+    // the same middle numbers as in the date tab
+    const mid = (o, r, sc) => Pool.run('trustOwn', [o, r, [r], sc]).then(([t]) => Math.min(r.v.cap, round(t.n))), [n, ...ns] = await Promise.all([r ? mid(o, r, sc) : 0, ...clubs.map(k => mid(k.o, k.r, all))]); if (me !== job) return; clubs.forEach((k, i) => k.n = ns[i]);
     live = Q.crowd(c, [r && { o, r, n, ad: sc.camp.find(e => e.id === o.self)?.ad }, ...clubs]); live.ev = r ? live.evs[0] : null; live.fests = E.fest(c).map(e => ({ fest: e, ad: e.ad, o: { dur: e.len, cat: e.cat }, r: { h: e.at, v: M.venues.find(v => v.id === e.yer) } })); live.closed = S.lcat && !r; live.taken = live.closed && rest.find(e => e.date === S.ldate && e.v === S.lv && e.h - .5 < S.lh + o.dur && S.lh - .5 < e.h + e.dur); live.moments = Q.moments(live); liveKey = key; if (who) who = null; if (spot?.startsWith('v:')) spot = null;
   }
+  if (to) spot = live.ev ? to : null;
   live.see = Q.view(live, S.lwho ? mine : null); band2 = '';
   const c = live.c, ev = live.ev, say = [];
   if (c.hol) say.push(`${esc(c.hol.ad)}: öğrencilerin çoğu Erzurum dışında, kampüs neredeyse boş.`); else if (c.weekend) say.push('Hafta sonu ders yok, yollar boş.'); else if (c.exam) say.push(`${esc(c.period.ad)}: ders yok, yalnızca sınavı olanlar geliyor.`); else if (!c.ders) say.push(`${esc(c.period.ad)}: ders yok, yollar boş.`);
@@ -551,7 +580,7 @@ const runLive = () => {
   put('lNote', say.join(' ')); $('lDays').querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', (SCENES[i][1] || weekKey === weekId() && !S.lcat && busyDay()) === S.ldate && SCENES[i][2] === S.lkar));
   const T = { ders: () => c.exam ? 'Sınava gidiş' : 'Derse gidiş', ara: m => m.t > 11.4 && m.t < 13.6 ? 'Öğle arası' : 'Ders arası', ev: () => c.exam ? 'Sınav çıkışı' : 'Ders çıkışı', etkinlik: () => 'Etkinliğe gidiş', basla: m => `Etkinliğe gidiş: ${esc(evName(m.ev))}`, sehir: m => esc(m.e.ad), senlik: m => esc(m.e.ad) };
   put('lMoments', live.moments.map(m => `<li><button data-t="${m.t}"><b>${clock(m.t)} ${T[m.tur](m)}</b><small>${m.tur === 'basla' ? `Yaklaşık ${num(m.ev.n)} kişi, ${esc(m.ev.r.v.ad)}, başlangıç ${clock(m.ev.r.h)}` : m.tur === 'senlik' ? `Gün boyunca yaklaşık ${num(round(m.n))} öğrenci gidiyor, ${esc(hallName(m.e.yer))}` : m.tur === 'sehir' ? `Yurtlardan yaklaşık ${num(round(m.n))} öğrenci şehre gidiyor` : `${num(round(m.n))} öğrenci yolda, en kalabalık yer ${esc(E.markName(m.yer))}`}</small></button></li>`).join('') || '<li class="s" style="padding:10px 0">Bu gün kampüste kalabalık bir an yok.</li>');
-  $('lSpeed').value = S.lspeed; sayLive(); draw();
+  $('lSpeed').value = S.lspeed; sayLive(); draw(); if (first && !still) go();
 };
 
 const evName = ev => ev.ad || M.cats[ev.o.cat].ad;
@@ -602,6 +631,7 @@ const whereIs = g => { const l = live.active(lt).find(q => q.g === g); if (l) { 
 
 /* what is happening now, in words */
 const sayLive = () => {
+  if (!live) return;
   const W = live.see.W, i = Q.shown(lt), n = k => W[k]?.[i] || 0, all = Object.keys(GOAL).reduce((a, k) => a + n(k), 0), sum = l => l.reduce((a, p) => a + seenAt(p), 0), name = S.lwho ? $('lwho').selectedOptions[0].text + ': ' : '';
   put('lTitle', `${clock(lt)}, ${name}${num(round(all))} öğrenci yolda`); const extra = evPlaces().reduce((a, p) => a + seenIn(p), 0), tempr = deg(live.c.temp(lt));
   put('lSub', `Fakültelerde ${num(round(sum(M.faculties.map(f => f.id))))}, yemekhane, kütüphane ve kafelerde ${num(round(sum(['yemek', 'kutup', 'kafe'])))}, yurtlarda ${num(round(sum(['kiz', 'bati'])))} öğrenci var.${extra >= 1 ? ` ${live.evs.length + live.fests.length > 1 ? 'Etkinliklerde' : 'Etkinlikte'} ${num(extra)} kişi.` : ''} Hava ${tempr} °C.`);
@@ -644,7 +674,7 @@ const frame = now => {
   if (who && !loose) { const p = whereIs(who); if (p) { view.x += (p[0] - view.x) * Math.min(1, dt * 3); view.y += (p[1] - view.y) * Math.min(1, dt * 3); } }
   draw(); if (now - said > 200 || !going) { said = now; sayLive(); }
 };
-const go = () => { if (going) return; if (lt >= Q.T1 - .05) lt = Q.T0; lastFrame = performance.now(); $('lPlay').textContent = 'Durdur'; going = requestAnimationFrame(frame); };
+const go = () => { if (going || !live) return; if (lt >= Q.T1 - .05) lt = Q.T0; lastFrame = performance.now(); $('lPlay').textContent = 'Durdur'; going = requestAnimationFrame(frame); };
 const jump = t => { lt = Math.max(Q.T0, Math.min(Q.T1 - .02, t)); draw(); sayLive(); };
 const follow = g => { who = g; loose = false; view.set = 2; spot = null; if (view.k < .75) view.k = .75; const p = whereIs(g); if (p) [view.x, view.y] = p; sayLive(); draw(); };
 const pickLive = (x, y) => {
@@ -657,13 +687,13 @@ $('lTime').oninput = e => { pause(); jump(+e.target.value / 60); };
 $('lSpeed').onchange = e => { S.lspeed = +e.target.value; save(); };
 const scrub = e => { const w = $('lBand').clientWidth; pause(); jump(Q.T0 + (e.offsetX - 8) / (w - 16) * (Q.T1 - Q.T0)); };
 $('lBand').onpointerdown = e => { $('lBand').setPointerCapture(e.pointerId); scrub(e); }; $('lBand').onpointermove = e => { if (e.buttons) scrub(e); };
-$('lDays').onclick = e => { const b = e.target.closest('button'); if (!b) return; const s = SCENES[b.dataset.i]; S.ldate = s[1] || busyDay(); S.lkar = s[2]; if (!s[1]) S.lcat = ''; fill(); run(); };
+$('lDays').onclick = async e => { const b = e.target.closest('button'), me = job; if (!b) return; const s = SCENES[b.dataset.i]; if (!s[1]) await theWeek(); if (me !== job) return; S.ldate = s[1] || busyDay(); S.lkar = s[2]; if (!s[1]) S.lcat = ''; fill(); run(); };
 $('lMoments').onclick = e => { const b = e.target.closest('button'); if (!b) return; jump(+b.dataset.t - .12); if (!still) go(); if (innerWidth <= 900) scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' }); };
 $('lShut').onclick = () => { spot = who = null; sayLive(); draw(); };
 // a random student with a full day; every other time somebody who goes to the event
 $('lAny').onclick = () => { const l = live.agents.filter(g => mine(g) && g.stays.length > 2), long = l.filter(g => g.stays.length > 4), from = long.length ? long : l; if (!from.length) return; const e = from.filter(g => g.ev), pick = e.length && Math.random() < .5 ? e : from, g = pick[Math.random() * pick.length | 0]; lt = Math.max(Q.T0, g.stays[0].out - .03); follow(g); if (!still) go(); if (innerWidth <= 900) scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' }); };
 // Watch an event from another tab, starting before people set off
-const openLive = (o, date, h, v, kar) => { S.ldate = date; S.lcat = o.cat; S.lh = h; S.lv = v; S.lkar = !!kar; S.lopt = Object.fromEntries(['cat2', 'target', 'dur', 'promo', 'paid', 'credit', 'self'].filter(k => o[k]).map(k => [k, o[k]])); lt = Math.max(Q.T0, h - 1.25); spot = 'v:' + v; who = null; fill(); show('canli'); spot = live.ev ? 'v:' + v : null; sayLive(); scrollTo(0, 0); try { history.replaceState(null, '', '#canli'); } catch {} };
+const openLive = (o, date, h, v, kar) => { S.ldate = date; S.lcat = o.cat; S.lh = h; S.lv = v; S.lkar = !!kar; S.lopt = Object.fromEntries(['cat2', 'target', 'dur', 'promo', 'paid', 'credit', 'self'].filter(k => o[k]).map(k => [k, o[k]])); lt = Math.max(Q.T0, h - 1.25); aim = 'v:' + v; who = null; fill(); show('canli'); scrollTo(0, 0); try { history.replaceState(null, '', '#canli'); } catch {} };
 
 /* ---------- student types ---------- */
 const cell = v => `background:${shade(v)};color:${v > .92 ? 'light-dark(#fff,#06201f)' : v > .77 ? 'light-dark(#122221,#06201f)' : 'inherit'}`;
@@ -676,10 +706,18 @@ const showTypes = () => {
 $('types').addEventListener('input', e => { const k = e.target.dataset.k; if (!k) return; S.ilgi[k] = Math.max(0, Math.min(100, +e.target.value || 0)); applyState(); showTypes(); save(); });
 
 /* ---------- shared week ---------- */
-let weekRun = 0;
-const runWeek = () => {
-  const id = ++weekRun; if (week?.checked && weekId() === weekKey) return showWeek();
-  $('wTitle').textContent = 'Hesaplanıyor'; setTimeout(() => { if (id !== weekRun) return; theWeek(); if (!week.checked) { for (const t of E.trustWeek(week)) week.mid = t; if (week.rows.length > 1 && week.joint - week.solo >= 5) week.sure = week.mid; } week.checked = true; showWeek(); const box = $('wk').parentNode; box.scrollLeft = box.scrollWidth * .46; }, 30);   // on a phone, open on the afternoon
+const runWeek = async () => {
+  const me = job; let first = false; if (!week?.checked || weekId() !== weekKey) {
+    first = true; $('wTitle').textContent = 'Hesaplanıyor'; const W = await theWeek(); if (me !== job) return;
+    if (!W.checked) { const mid = await Pool.run('trustWeek', [W.raw]); if (me !== job) return; W.mid = mid; if (W.rows.length > 1 && W.joint - W.solo >= 5) W.sure = mid; W.checked = true; }
+  }
+  showWeek(); checkWeek(); if (first) { const box = $('wk').parentNode; box.scrollLeft = box.scrollWidth * .46; }      // on a phone, open on the afternoon
+};
+// The lengths first: the worker that has just made the plan knows the places
+const checkWeek = () => {
+  const W = week, k = S.wview, key = k + S.wstaff, l = W.rows.filter(r => r[k]), again = f => { if (week === W && S.tab === 'hafta') f(); };
+  if (!W.len && !W.asked && W.rows.some(r => r.joint)) { W.asked = 1; Pool.run('weekLengths', [W.raw], 'week').then(z => { W.len = z || { list: [] }; again(showLengths); }); }
+  Pool.fresh('check'); if (l.length && !W.promo?.[key]) Pool.run('safeStands', [l.map(r => ({ o: r.o, r: r[k] })), { staff: +S.wstaff }], 'check').then(z => { W.promo[key] = z; again(showWeek); });
 };
 const targetName = t => [...targets, ...deptT].find(x => x[0] === t)?.[1] || '', slotName = r => `${dayName(r.date)} ${clock(r.h)}`;
 const howName = k => k === M.rival.saat ? 'aynı saatte' : k === M.rival.gun ? 'aynı gün' : 'bir gün arayla', tight = (r, m) => r.how >= M.rival.gun && m.lost >= 10;
@@ -699,8 +737,7 @@ const showWeek = () => {
     return `<div class="wkd"><span>${dayName(c.date)}</span><div style="height:${Math.max(1, ends.length) * 48 + 6}px">${list.map(x => { const t = x.e ? [x.e.ad, x.e.yer ? hallName(x.e.yer) : 'Kampüs dışı'] : [x.o.ad, `${num(at(x.i, k))} kişi, ${x.r.v.ad}`]; return `<div class="wkb ${x.e ? 'out' : tight(x.r, W.mid[k].rows[x.i]) ? 'hot' : ''}" style="${pos(x.h, Math.min(x.d, 23 - x.h))};top:${x.l * 48 + 4}px" title="${esc(t[0])}, ${clock(x.h)}: ${esc(t[1])}"><b>${esc(t[0])}</b><small>${esc(t[1])}</small></div>`; }).join('')}</div></div>`;
   }).join('');
   const idx = rows.map((r, i) => r[k] ? i : -1).filter(i => i >= 0), key = k + S.wstaff, P = (W.promo ||= {})[key], plus = i => P?.extra[idx.indexOf(i)] || 0, names = f => idx.filter((_, j) => f(j)).map(i => rows[i].o.ad), full = P ? names(j => P.full[j] || P.often[j] >= RARE && !P.extra[j]) : [];
-  const Z = P?.sure; if (!P && idx.length) slowly(E.safeStands(idx.map(i => ({ o: rows[i].o, r: rows[i][k] })), { staff: +S.wstaff }), z => { W.promo[key] = z; if (week === W && S.tab === 'hafta') showWeek(); });
-  else if (!W.len && rows.some(r => r.joint)) slowly(E.weekLengths(W), z => { W.len = z; if (week === W && S.tab === 'hafta') showLengths(); }, () => { W.len = { list: [] }; });
+  const Z = P?.sure;
   showLengths();
   $('wsTitle').textContent = !P ? 'Haftanın stantları' : P.stands.length ? `Stantlarla yaklaşık ${num(round(Z.half))} kişi daha gelir` : 'Bu hafta stant kurmaya değmez';
   $('wsSure').textContent = !P ? idx.length ? 'Stantlar farklı tahminlerle deneniyor.' : '' : P.stands.length ? `Tahminleri değiştirdiğimiz ${Z.kez} denemede kazanç çoğunda ${num(round(Z.low))} ile ${num(round(Z.high))} kişi arası; ${Z.ok} tanesinde stantlar harcanan saate değdi.` : '';
@@ -729,7 +766,7 @@ $('wLens').onclick = e => {
   else { const l = week.len.list[+b.dataset.len], c = S.clubs[l.i]; c.eski ||= { dur: c.dur, at: S.slots.at?.[c.id] }; c.dur = l.dur; if (c.dur === c.eski.dur) delete c.eski; S.slots = { from: S.wfrom, at: at(l.week) }; }
   run(); $('wTitle').scrollIntoView({ block: 'nearest' });
 };
-$('wTiles').onclick = e => { const b = e.target.closest('button'); if (b) { S.wview = b.dataset.view; showWeek(); save(); } };
+$('wTiles').onclick = e => { const b = e.target.closest('button'); if (b) { S.wview = b.dataset.view; showWeek(); checkWeek(); save(); } };
 $('wList').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.del) S.clubs.splice(+b.dataset.del, 1); else { const i = +b.dataset.pin, x = week.rows[i][S.wview], c = S.clubs[i]; if (b.getAttribute('aria-pressed') === 'true') delete c.fixed; else c.fixed = { date: x.date, h: x.h, v: x.v.id }; }
@@ -739,7 +776,7 @@ $('wAdd').addEventListener('submit', e => {
   e.preventDefault(); if (S.clubs.length >= 12) { $('wNote').textContent = 'En çok 12 etkinlik eklenebilir. Önce birini silin.'; return; }
   $('wNote').textContent = ''; S.clubs.push({ id: 'u' + Date.now(), ad: $('wAd').value.trim() || M.cats[$('wCat').value].ad, cat: $('wCat').value, target: $('wTarget').value, dur: +$('wDur').value, promo: $('wPromo').value }); $('wAd').value = ''; run();
 });
-$('wReset').onclick = () => { S.clubs = M.clubs.map(c => ({ ...c })); S.slots = {}; weekKey = ''; $('wNote').textContent = ''; run(); };
+$('wReset').onclick = () => { S.clubs = M.clubs.map(c => ({ ...c })); S.slots = {}; weekKey = ''; weekWait = null; $('wNote').textContent = ''; run(); };
 
 /* ---------- timetables ---------- */
 const LONG = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma'], pct = v => '%' + Math.round(v * 100);
@@ -790,7 +827,7 @@ const showEvents = () => {
   showHours();
   for (const k in WEEKS) showWeeks(k);
   const all = [...M.external.map(e => ({ ...e, d: e.date })), ...M.projects.map(p => ({ ...p, d: p.due }))].sort((a, b) => a.d < b.d ? -1 : 1);
-  $('kulupler').innerHTML = theWeek().rows.filter(r => r.joint).sort((a, b) => a.joint.date + clock(a.joint.h) < b.joint.date + clock(b.joint.h) ? -1 : 1).map(({ o, joint: j }) => `<div class="ev club"><span style="color:var(--soft)">${dayName(j.date)}</span><span style="color:var(--ink)">${esc(o.ad)}<small>${clock(j.h)} - ${clock(j.h + o.dur)}, ${esc(j.v.ad)}</small></span><span class="tag">${o.fixed ? 'yeri sabit' : 'ortak plan'}</span></div>`).join('') || '<p class="s">Ortak haftada etkinlik yok.</p>';
+  const clubs = W => $('kulupler').innerHTML = W.rows.filter(r => r.joint).sort((a, b) => a.joint.date + clock(a.joint.h) < b.joint.date + clock(b.joint.h) ? -1 : 1).map(({ o, joint: j }) => `<div class="ev club"><span style="color:var(--soft)">${dayName(j.date)}</span><span style="color:var(--ink)">${esc(o.ad)}<small>${clock(j.h)} - ${clock(j.h + o.dur)}, ${esc(j.v.ad)}</small></span><span class="tag">${o.fixed ? 'yeri sabit' : 'ortak plan'}</span></div>`).join('') || '<p class="s">Ortak haftada etkinlik yok.</p>'; if (weekId() === weekKey) clubs(week); else { $('kulupler').innerHTML = '<p class="s">Hesaplanıyor</p>'; theWeek().then(clubs); }
   $('iyiler').innerHTML = [...M.iyi].sort((a, b) => a.date < b.date ? -1 : 1).map(e => `<label class="ev"><input type="checkbox" data-id="${esc(e.id)}" ${e.on ? 'checked' : ''}><span style="color:var(--soft)">${dayName(e.date)}${e.gun > 1 ? `<small>${e.gun} gün</small>` : ''}</span><span style="color:var(--ink)">${esc(e.ad)}<small>${e.gel ? `${esc(hallName(e.yer))}, ${clock(e.at)} - ${clock(e.at + e.len)}. ` : ''}Yararı: ${e.tema.map(t => M.cats[t].ad.toLocaleLowerCase('tr')).join(', ')}${e.fac ? ` (${facNames(e.fac.map(f => M.faculties.find(q => q.id === f)))})` : ''}</small>${dayBox(e)}</span>${unsure(e) ? dayTag(e) : `<span class="tag">${e.src === 'takvim' ? 'günü kesin' : 'siz eklediniz'}</span>`}</label>`).join('');
   $('events').innerHTML = all.map(e => `<label class="ev"><input type="checkbox" data-id="${esc(e.id)}" ${e.on ? 'checked' : ''}><span style="color:var(--soft)">${dayName(e.d)}</span><span style="color:var(--ink)">${esc(e.ad)}${dayBox(e)}</span>${unsure(e) ? dayTag(e) : `<span class="tag">${e.src === 'haber' ? 'haberden' : 'siz eklediniz'}</span>`}</label>`).join('');
 };
@@ -812,7 +849,7 @@ $('add').addEventListener('submit', e => {
 const FIELDS = ['cat', 'cat2', 'target', 'from', 'days', 'dur', 'env', 'promo', 'credit', 'paid', 'kar', 'sdate', 'scat', 'starget', 'staff', 'skar', 'dtarget', 'dterm', 'wfrom', 'wstaff', 'qcat', 'qtarget', 'qdur', 'qdate', 'qh', 'qv', 'ldate', 'lcat', 'lh', 'lv', 'lkar', 'lwho'];
 const fill = () => { halls(); liveHalls(); for (const k of FIELDS) { const e = $(k); if (e.type === 'checkbox') e.checked = S[k]; else e.value = S[k]; } $('qduyuru').value = $('duyuru').value = S.duyuru || today(); };
 for (const k of ['qduyuru', 'duyuru']) $(k).addEventListener('change', e => { const v = e.target.value; S.duyuru = v === today() ? '' : v; fill(); run(); });      // empty = today, whatever day that is
-const run = () => { colors(); job++; if (S.tab === 'plan') runPlan(); else if (S.tab === 'tarih') runOwn(); else if (S.tab === 'etkinlik') runEvent(); else if (S.tab === 'stant') runStand(); else if (S.tab === 'canli') runLive(); else if (S.tab === 'hafta') runWeek(); else if (S.tab === 'dersler') showClasses(); else if (S.tab === 'ogrenci') showTypes(); else { showYear(); showEvents(); } save(); };
+const run = () => { colors(); job++; Pool.fresh('', 'check'); if (S.tab === 'plan') runPlan(); else if (S.tab === 'tarih') runOwn(); else if (S.tab === 'etkinlik') runEvent(); else if (S.tab === 'stant') runStand(); else if (S.tab === 'canli') runLive(); else if (S.tab === 'hafta') runWeek(); else if (S.tab === 'dersler') showClasses(); else if (S.tab === 'ogrenci') showTypes(); else { showYear(); showEvents(); } save(); };
 for (const k of FIELDS) $(k).addEventListener('change', e => { const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value; if (v === '' && e.target.type === 'date') return; S[k] = typeof S[k] === 'number' ? +v : v; if (k === 'lcat') S.lopt = {}; run(); });
 const TABS = ['tarih', 'etkinlik', 'hafta', 'stant', 'canli', 'dersler', 'ogrenci', 'takvim', 'plan'];   // plan has no tab of its own: it opens from an event
 const show = t => {
@@ -828,7 +865,7 @@ const start = d => {
   let old = null; try { old = JSON.parse(localStorage.getItem(KEY)); } catch {}
   const s = d || old; if (s && !s.wver && s.wfrom === '2027-04-12') delete s.wfrom;       // saved with the first example week, not chosen
   load(s); applyState(); fill(); show(location.hash.slice(1) || S.tab);
-  const ahead = E.prepareWeek(clubsNow(), S.wfrom, 7), step = () => { if (!ahead.next().done) setTimeout(step, 80); }; setTimeout(step, 1500);      // so that the first tab that needs the other clubs does not wait
+  if (Pool.on) setTimeout(theWeek, 1500); else { const ahead = E.prepareWeek(clubsNow(), S.wfrom, 7), step = () => { if (!ahead.next().done) setTimeout(step, 80); }; setTimeout(step, 1500); }      // so that the first tab that needs the other clubs does not wait
   const ro = new ResizeObserver(() => { draw(); band(); if (S.tab === 'canli' && live) sayLive(); if (S.tab === 'takvim') showYear(); }); ro.observe($('mapbox')); ro.observe($('p-takvim')); const po = new ResizeObserver(fitPlan); po.observe($('p-plan'));
   const re = () => { colors(); draw(); band(); if (S.tab === 'canli' && live) sayLive(); if (S.tab === 'takvim') showYear(); };
   const mo = new MutationObserver(re); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', re);

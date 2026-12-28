@@ -656,3 +656,48 @@ test('stand day: another day is named only when it is clearly better', () => {
 test('stand day: the same question has the same answer, and the estimates stay as they were', () => {
   const before = JSON.stringify(M), key = z => JSON.stringify([z.total, z.shifts, z.bad]); assert.equal(key(booth('2027-03-17')), key(booth('2027-03-17'))); assert.equal(JSON.stringify(M), before);
 });
+
+// --- calculations off the page: a second engine stands for the worker, and everything between the two is copied as postMessage does
+await import('../pool.js');
+const J = createJobs(M, E), E2 = createEngine(M, CAMPUS_MAP), J2 = createJobs(M, E2), finish = g => { let x; do x = g.next(); while (!x.done); return x.value; };
+const plainly = v => JSON.stringify(v, (k, x) => typeof x === 'function' || k === 'F' ? undefined : ArrayBuffer.isView(x) ? [...x] : x);
+const away = (name, args) => J.open(structuredClone(J2.pack(finish(J2.steps(name, J2.open(structuredClone(J.pack(args)))))))), here = (name, args) => finish(J.steps(name, args));
+test('pool: a job gives the same answer off the page as on it', () => {
+  const sc = { camp: [{ id: 'k', ad: 'k', cat: 'muzik', target: 'all', dur: 2, promo: 'normal', date: '2027-03-18', h: 18, v: 'nene' }] }, o = ev({ cat: 'seminer', target: 'edb', dur: 1.5, days: 7, duyuru: '2027-03-08' }), a = here('event', [o, sc]), r = a.p.top[0], R = { rivals: a.p.rivals };
+  const z = away('event', [o, sc]); assert.equal(plainly(z), plainly(a)); assert.equal(z.list[0], z.p.top[0]);      // what was one object stays one
+  for (const [name, args] of [['trustEvent', [o, r, R, sc]], ['askFirst', [o, r, R, sc]], ['lengths', [o, r, o, sc]], ['backup', [o, r, sc]], ['announce', [o, r, sc]], ['safeStand', [{ date: '2027-03-17', cat: 'sosyal', target: 'all', staff: 3 }, {}]]]) assert.equal(plainly(away(name, args)), plainly(here(name, args)), name);
+});
+test('pool: places, faculties and days come back as the page knows them', () => {
+  const sc = { camp: [] }, z = away('own', [ev(), { date: '2027-03-19', h: 19, v: V('nene') }, sc]), { A, T } = z; assert.equal(A.x.v, V('nene')); assert.equal(typeof A.x.c.temp, 'function'); assert.equal(A.x.c.date, '2027-03-19');
+  assert.equal(A.days[0].c.date, A.days[0].date); assert.equal(T.length, J.shown(A).list.length);
+  assert.equal(plainly(z), plainly(here('own', [ev(), { date: '2027-03-19', h: 19, v: V('nene') }, sc])));
+});
+test('pool: a shared week and its trials survive the way there and back', () => {
+  const clubs = M.clubs.slice(0, 3), W = here('planWeek', [clubs, '2027-05-03', 7, {}, null]), W2 = away('planWeek', [clubs, '2027-05-03', 7, {}, null]); assert.equal(plainly(W2), plainly(W)); assert.equal(plainly(away('trustWeek', [W2])), plainly(here('trustWeek', [W])));
+});
+test('pool: the worker hears of everything the organiser changes', () => {
+  const was = J.state(), stop = M.stops[0], o = ev({ days: 3 }), base = plainly(here('event', [o, {}]));
+  try {
+    M.types.sanatci.ilgi.tiyatro = 30; stop.lat += .002; E.setPlace(stop.id, stop); M.external = M.external.map(e => ({ ...e, on: false })); M.vize.hafta = { ...M.vize.hafta, edb: ['2027-03-15'] }; M.vize.kesin = { edb: [true] }; E.tellHours([{ fac: 'edb', dur: 2, now: [3, 13], than: [[2, 13]] }]); E.resetFlow();
+    const text = J.state(), direct = plainly(here('event', [o, {}])); assert.notEqual(direct, base); J.setState(was); assert.equal(J.state(), was); assert.equal(plainly(here('event', [o, {}])), base); J.setState(text); assert.equal(plainly(here('event', [o, {}])), direct);
+  } finally { J.setState(was); E2.resetFlow(); }
+  assert.equal(plainly(here('event', [o, {}])), base);
+});
+test('pool: without workers the page does the jobs in order, remembers answers and drops what nobody waits for', async () => {
+  const P = createPool(J, 'none.js', 2), seen = [], o = { date: '2027-03-17', cat: 'sosyal', target: 'all', staff: 2 }; assert.equal(P.on, false);
+  P.run('planStand', [o], 'old').then(() => seen.push('old')); P.fresh('old'); P.run('planStand', [{ ...o, staff: 3 }]).then(() => seen.push('a')); const b = await P.run('planStand', [{ ...o, staff: 1 }]); seen.push('b'); assert.deepEqual(seen, ['a', 'b']);
+  assert.equal(await P.run('planStand', [{ ...o, staff: 1 }]), b); assert.equal(P.done, 2);
+});
+test('pool: jobs go to idle workers, a stopped job is never answered, and broken workers leave the work to the page', async () => {
+  const made = [], old = [globalThis.Worker, globalThis.location]; let broken = false;
+  globalThis.Worker = class { constructor() { this.got = []; made.push(this); setTimeout(() => this.onmessage({ data: { up: 1 } })); } postMessage(m) { this.got.push(m); if (m.stop) return setTimeout(() => this.onmessage({ data: { id: m.stop, stopped: 1 } })); if (!m.hold && m.name !== 'askFirst') setTimeout(() => broken ? this.onerror() : this.onmessage({ data: { id: m.id, z: J2.pack(finish(J2.steps(m.name, J2.open(m.args)))) } })); } terminate() {} };
+  try {
+    const P = createPool(J, 'x.js', 2), o = { date: '2027-03-17', cat: 'sosyal', target: 'all', staff: 2 }, q = d => ({ ...o, date: d }); assert.equal(P.on, true); let late = 0;
+    P.run('askFirst', [ev(), null, { rivals: [] }], 'check').then(() => late++); const l = await Promise.all(['2027-03-17', '2027-03-18', '2027-03-22'].map(d => P.run('planStand', [q(d)]))); assert.deepEqual(l.map(z => z.c.date), ['2027-03-17', '2027-03-18', '2027-03-22']); assert.equal(made.length, 2);
+    P.fresh('check'); await new Promise(r => setTimeout(r, 20)); assert.ok(made.some(w => w.got.some(m => m.stop))); assert.equal(late, 0); assert.ok(made[1].got[0].state && made[1].got[1].state === null);       // what did not change is not sent twice
+    broken = true; const z = await P.run('planStand', [q('2027-03-24')]); assert.equal(z.c.date, '2027-03-24'); assert.equal(P.on, false);
+  } finally { if (old[0]) globalThis.Worker = old[0]; else delete globalThis.Worker; }
+});
+test('time to announce: the answer does not depend on what was asked before', () => {
+  const o = ev({ duyuru: '2027-03-08' }), v = V('nene'), ask = first => { E.resetFlow(); if (first) E.heard(o, '2027-03-18'); return E.world(7, () => E.attend(o, E.day('2027-03-18'), 19, v).people); }; assert.equal(ask(false), ask(true));
+});

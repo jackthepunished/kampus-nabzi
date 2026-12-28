@@ -14,6 +14,7 @@ Tests: `node --test tests/engine.test.mjs` (about half a minute)
 | --- | --- |
 | `model.js` | Every assumption: student types, faculties, venues, stops, calendar, matches. Change numbers here. |
 | `engine.js` | The calculations. No page code, so it can move to a server later. |
+| `pool.js`, `worker.js` | Run the calculations on the other cores, so that the page never gets stuck. See Speed. |
 | `crowd.js` | The live map's day: every student as a dot with a plan of their own. No page code. |
 | `app.js`, `index.html` | The interface. The first tab checks a date the organiser already has. |
 | `pdf.js` | Turns the one-page plan into a PDF file, without a library. |
@@ -125,6 +126,16 @@ The shared week shows the middle numbers of the 100 trials as well: every event,
 **Chance of bad weather** (`yagis` in `model.js`, `day` in `engine.js`): the number of days with rain or snow per month is official (MGM normals for Erzurum: 19 days in May, 7 in September). How often that spoils an event is an estimate: heavy rain at the hours of the event on 35% of those days, a snow storm on 20% of them in the cold months. That makes about 22% in May and 6 to 8% in winter. In the trials the bad weather comes in that share of the worlds, so the middle number, the bad case and every choice know about it; it comes to all days of a world at once, so that no date wins by luck. Outside the trials a place is worth less the more it would lose. An open-air place is therefore only advised when it is worth the risk.
 
 **Backup plan** (`backup` in `engine.js`, `yedek` in `model.js`): for every event the page names the way out if something goes wrong, on the event tab, the date tab and the printed plan. Three risks: bad weather (a snow storm on days that are below 2 °C on average, otherwise heavy rain, which only matters in the open air), the hall is taken away, and a big match is set for that evening. A risk that costs less than 5% is not shown. The way out is the smallest change that is nearly as good as the best one: another hall at the same hour, then another hour that day, then the same hall one to seven days later (after a storm, from the second day). If the best way out is another day, the page also says what to do when the event cannot wait. A new day or hour must be announced again: half of the audience hears about it from the club at once, the others in the days that are left; a new hall alone only needs a sign on the old door. It is chosen in the same 40 worlds as every other choice and judged in the 100 trials: a change is advised if it beats staying in at least 70 of them and brings at least 10 people and 10% (hall), 15% (hour) or 25% (day) more. Decide three days before the event, or a week before for a match. A plan with two sessions sends everybody to the other session.
+
+**Speed** (`pool.js`, `worker.js`): the page hands its calculations to up to four workers (two on a phone), each with its own copy of the engine. The checks of one plan run at the same time and appear in their usual order. When a choice changes, calculations nobody waits for any more are stopped, and finished answers are remembered. The answers are exactly the same as without workers. If the browser allows no workers, for example when `index.html` is opened as a file, the page does the work itself, a little at a time.
+
+| On an M3 Pro, until everything is shown | Before | Now |
+| --- | --- | --- |
+| Own date | 1.6 s | 0.8 s |
+| Best place and time for an event | 4.3 s | 0.8 s |
+| Shared week | 5.6 s | 1.5 s |
+| Stand planner | 1.0 s | 0.4 s |
+| Longest time the page did not react | 1.2 s | under 0.1 s |
 
 ## Replace the estimates with real data
 

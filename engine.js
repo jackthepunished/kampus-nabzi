@@ -8,8 +8,10 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
   /* ---------- dates ---------- */
   const parse = d => { const [y, m, g] = d.split('-').map(Number); return new Date(Date.UTC(y, m - 1, g)); };
   const fmt = d => d.toISOString().slice(0, 10);  // UTC in, UTC out: safe
-  const addDays = (d, n) => fmt(new Date(+parse(d) + n * 864e5));
-  const dayDiff = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
+  const nums = new Map(), names = new Map();      // the same few hundred dates come back all the time: day number of a date and date of a day number
+  const dayNo = d => { let n = nums.get(d); if (n === undefined) nums.set(d, n = parse(d) / 864e5); return n; };
+  const addDays = (d, n) => { const q = dayNo(d) + n; let t = names.get(q); if (t === undefined) names.set(q, t = fmt(new Date(q * 864e5))); return t; };
+  const dayDiff = (a, b) => Math.round(dayNo(b) - dayNo(a));
   const within = (d, r) => d >= r.from && d <= r.to;
   const sunset = date => {                        // Erzurum, UTC+3, good to a few minutes
     const n = dayDiff(date.slice(0, 4) + '-01-01', date) + 1, B = 2 * Math.PI * (n - 81) / 364;
@@ -44,8 +46,8 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     return { D, P };
   };
   const place = {}, tree = {};
-  let pathCache = {};
-  const setPlace = (id, p) => { place[id] = nearest(p); tree[id] = null; pathCache = {}; };
+  let pathCache = {}, stopNear = {}, moves = 0;       // moves = how often a place was moved: tells old foot traffic from new
+  const setPlace = (id, p) => { moves++; place[id] = nearest(p); tree[id] = null; pathCache = {}; stopNear = {}; };
   const from = id => tree[id] ||= dijkstra(place[id]);
   const dist = (a, b) => from(a).D[place[b]];
   const path = (a, b) => pathCache[a + '>' + b] ||= (() => { const { P } = from(a), r = []; for (let v = place[b]; v >= 0; v = P[v]) r.push(v); return r; })();
@@ -91,7 +93,9 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
   let sky = 1;                                    // the weather of a world: bad on every day whose chance is higher
   // Share of its free time every faculty has left with its project deadlines ahead: { fac: left }, null = none near. Which class hands in on which day of that week is not known, so it is the average over the five days
   const tasks = date => { const P = M.odev; let r = null; for (const f in P.hafta) { let part = 0; for (const m of P.hafta[f]) if (m) { const d = dayDiff(date, m); if (d >= -4 && d < P.gun) for (let i = 0; i < 5; i++) if (d + i >= 0 && d + i < P.gun) part += .2; } if (part) (r ||= {})[f] = 1 - Math.min(1, part) * P.yuk[f]; } return r; };
-  const day = (date, sc = {}) => {
+  const scenes = new WeakMap(), sceneOf = c => scenes.get(c);       // the scene a day was made for
+  const day = (date, sc = {}) => { const c = makeDay(date, sc); scenes.set(c, sc); return c; };
+  const makeDay = (date, sc) => {
     const dow = parse(date).getUTCDay(), p = M.periods.find(q => within(date, q)) || { ad: 'Takvim dışı', away: .1, free: 1, ders: 0 };
     const hol = M.holidays.find(h => within(date, h)), weekend = dow === 0 || dow === 6;
     const m = parse(date).getUTCMonth(), g = parse(date).getUTCDate(), k = (g - 15) / 30, m2 = (m + (k < 0 ? 11 : 1)) % 12;
@@ -168,7 +172,7 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     return Object.values(od);
   };
   const flow = (c, cat, target, gain) => {
-    const key = c.key + cat + (target || '') + JSON.stringify(place); if (!gain && flowCache[key]) return flowCache[key];
+    const key = c.key + cat + (target || '') + '#' + moves; if (!gain && flowCache[key]) return flowCache[key];
     const total = new Float32Array(SLOTS * N), hit = new Float32Array(SLOTS * N), won = gain && new Float32Array(SLOTS * N), od = routesOf(c, cat, target, gain);
     for (const o of od) { const r = path(o.p, o.q); for (let sl = 0; sl < SLOTS; sl++) if (o.t[sl]) for (const v of r) { total[sl * N + v] += o.t[sl]; hit[sl * N + v] += o.h[sl]; if (gain) won[sl * N + v] += o.g[sl]; } }
     if (gain) return { total, hit, won };
@@ -186,9 +190,11 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
   /* ---------- events ---------- */
   /* time to announce */
   // [class days, other days] from the start of the announcement until the event, each counted by how many students are in Erzurum. The day itself counts only in part
-  let noticeCache = {}, trial = false;       // trial = inside world(): nothing worked out there may be kept
-  const noticeDays = (from, date) => { const key = from + date; if (noticeCache[key]) return noticeCache[key]; const r = countNotice(from, date); return trial ? r : noticeCache[key] = r; };
-  const countNotice = (from, date) => { const all = M.faculties.reduce((a, f) => a + f.n, 0); let a = 0, b = 0; for (let i = 0; i <= 60; i++) { const d = addDays(date, -i); if (d < from) break; const c = day(d), n = presence(c) * (i ? 1 : M.haber.bugun); if (!c.ders) { b += n; continue; } const busy = c.vize ? M.faculties.reduce((a, f) => a + (c.vize[f.id] ? f.n : 0), 0) / all : 0; a += n * c.ders * (1 - busy); b += n * busy; } return [a, b]; };
+  // Always counted by today's estimates: world() and given() make the list before they change anything, so an answer never depends on what was asked before
+  let noticeCache = {}, noticeList = null, trial = false;       // trial = inside world()
+  const noticeOf = d => { const c = day(d), all = M.faculties.reduce((a, f) => a + f.n, 0); return [presence(c), c.ders, c.vize ? M.faculties.reduce((a, f) => a + (c.vize[f.id] ? f.n : 0), 0) / all : 0]; };
+  const noticeBase = () => { if (noticeList) return noticeList; const m = new Map(), end = M.periods.at(-1).to; for (let d = M.periods[0].from; d <= end; d = addDays(d, 1)) m.set(d, noticeOf(d)); return noticeList = m; };
+  const noticeDays = (from, date) => noticeCache[from + date] ||= (() => { const l = noticeBase(); let a = 0, b = 0; for (let i = 0; i <= 60; i++) { const d = addDays(date, -i); if (d < from) break; const [here, ders, busy] = l.get(d) || noticeOf(d), n = here * (i ? 1 : M.haber.bugun); if (!ders) { b += n; continue; } a += n * ders * (1 - busy); b += n * busy; } return [a, b]; })();
   // Share of the usual audience that hears about it in time. o.duyuru = date the announcement starts; without it there was time enough. A match needs no announcement
   const heard = (o, date, h) => o.host ? 1 : (o.duyuru ? heardFrom(o, o.duyuru, date) : 1) * moved(o, date, h);
   const heardFrom = (o, from, date) => { const [a, b] = noticeDays(from, date), H = M.haber; return Math.min(1, (1 - Math.exp(-(a + b * H.evde) * (M.promo[o.promo] || 1) / H.gun)) / (1 - Math.exp(-H.tam / H.gun))); };
@@ -244,6 +250,49 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
   let calm = null;                                // foot traffic to use instead of working it out again (confidence check)
   // Expected attendance of one event at one place and time. detail = also return who comes and why.
   // Share of the interest that is left when an event is shorter than a full programme of its kind. An event without a programme (a festival: students come and go) loses nothing
+  // The audience of an event class by class, in two parts: what is the same all day (crew) and what is the same in every hall at one hour (audience). attend asks for the same hour in about twenty halls, so the last ones are kept.
+  // Whatever changes M or a timetable must empty them: world, given, tellHours and resetFlow do
+  let audiences = new Map(), crews = new Map(), mixes = new WeakMap(), days_ = 0; const dayId = new WeakMap();
+  const forget = () => { audiences = new Map(); crews = new Map(); mixes = new WeakMap(); }, mixOf = c => { let m = mixes.get(c); if (!m) mixes.set(c, m = homeMix(c)); return m; };
+  const themeOf = o => e => e.tema.includes(o.cat) ? 1 : e.tema.includes(o.cat2) ? .5 : 0;
+  const crew = (o, c, key) => {
+    const old = crews.get(key); if (old) return old; if (crews.size > 60) crews.clear();
+    const pres = presence(c), themed = themeOf(o), list = segs.filter(s => inTarget(s, o.target) || o.credit && inTarget(s, o.credit)), n = list.length, some = c.camp.some(e => e.id !== o.self && e.target && e.target !== 'all'), rivals = c.camp.filter(e => e.id !== o.self);
+    // own = what helps one class only: a day of its faculty, the week after its midterms
+    const fun = !o.host && M.iyilik.eglence.includes(o.cat), own = s => { let f = fun && c.rahat?.[s.fac.id] && !sits(s, c) ? 1 + M.iyilik.rahat : 1; for (const { e, gap } of c.iyi) if (e.fac?.includes(s.fac.id)) f *= 1 + e.artis * themed(e) * (1 - gap / (M.iyilik.yakin + 1)); return f; };
+    const who = s => some ? s.fac.id + rivals.map(e => +inTarget(s, e.target)).join('') : s.fac.id, D = { n, seg: list, who, rivals, kinds: [], names: [], mix: [], pool: 0, blocks: [], online: [] };      // kinds = classes with the same interests and the same rival events
+    for (const q of ['here', 'load', 'ease', 'own', 'friend']) D[q] = new Float64Array(n); for (const q of ['fac', 'credit', 'night', 'kind']) D[q] = new Uint8Array(n); const kindNo = new Map();
+    list.forEach((s, i) => {
+      const q = who(s); if (!kindNo.has(q)) { kindNo.set(q, D.kinds.length); D.kinds.push(s); D.names.push(q); D.mix.push(TYPES.map(t => (s.fac.mix[t] || 0) / 100)); }
+      let load = 1; for (const q of c.proj) if (s.fac.id === q.fac && s.dept === q.dept && s.year === q.year) load *= 1 - q.load;
+      if (c.odev && !sits(s, c)) load *= c.odev[s.fac.id] ?? 1;                // a midterm week has its own share
+      D.kind[i] = kindNo.get(q); D.here[i] = s.n * pres; D.load[i] = load; D.ease[i] = ease(s, c); D.own[i] = own(s); D.friend[i] = .06 + .4 * (s.fac.mix.sosyal || 0) / 100; D.fac[i] = facNo.get(s.fac.id); D.credit[i] = o.credit && inTarget(s, o.credit) ? 1 : 0; D.night[i] = s.prog === 'evening' ? 1 : 0;
+      D.blocks.push(blocks(s, c)); D.online.push(online(s, c)); D.pool += D.here[i];
+    });
+    crews.set(key, D); return D;
+  };
+  const audience = (o, c, h, end, ext, days) => {
+    let id = dayId.get(c); if (!id) dayId.set(c, id = ++days_); const mine = `${id}|${o.cat}|${o.cat2 || ''}|${o.target || ''}|${o.credit || ''}|${o.host || ''}|${o.self || ''}`, key = `${mine}|${h}|${o.dur}|${o.promo || ''}|${o.yok || ''}|${o.duz ? 1 : 0}${o.derssiz ? 1 : 0}`, old = audiences.get(key); if (old) return old;
+    if (audiences.size > 200) audiences.clear();
+    const D = crew(o, c, mine), n = D.n, daily = moodOf(o, c, h, end, false), night = moodOf(o, c, h, end, true), on = e => overlap(h - .5, end, e.at, e.at + e.len) > 0, themed = themeOf(o);
+    const W = {}, byType = {}, like = new Float64Array(D.kinds.length);      // willingness per faculty: persona by persona, minus who prefers the rival event
+    const eager = TYPES.map(t => { let w = want(t, o) ** 1.6; for (const e of ext) if (e.cat) w *= 1 - e.pull * M.types[t].ilgi[e.cat] / 100; for (const e of days) if (on(e) && !themed(e)) w *= 1 - e.pull * M.types[t].ilgi[e.cat] / 100; return w; });
+    // other clubs' events that day and the days around it: a student who likes several picks one, in proportion to interest (as in the shared week)
+    const foes = D.rivals.map(e => ({ target: e.target, w: TYPES.map(t => want(t, e) * (M.promo[e.promo] || 1) * compete(e.gap, h, end, e.h, e.h + e.dur)) })), wish = foes.length && TYPES.map(t => want(t, o) * (M.promo[o.promo] || 1));
+    D.kinds.forEach((s, q) => { const mix = D.mix[q], on = foes.filter(e => inTarget(s, e.target)); let sum = 0; const l = []; for (let i = 0; i < TYPES.length; i++) { let w = mix[i] * eager[i]; if (on.length && w) w *= wish[i] / on.reduce((a, e) => a + e.w[i], wish[i]); sum += w; l.push(w); } W[D.names[q]] = like[q] = sum; byType[D.names[q]] = l; });
+    const base = new Float64Array(n), campus = new Float64Array(n), own = new Float64Array(n), free = new Float64Array(n), busyAt = new Uint8Array(n), { here } = D; let freeN = 0, near = 0;
+    for (let i = 0; i < n; i++) {
+      const s = D.seg[i], b = D.blocks[i], net = D.online[i]; let busy = 0, last = 0, next = 99, had = 0;
+      for (let q = 0; q < b.length; q++) { const a = b[q][0], e = b[q][1]; busy = Math.max(busy, Math.min(1, overlap(h - .25, end, a, e))); if (e <= h) { last = Math.max(last, e); had += e - a; } if (a >= end) next = Math.min(next, a); }
+      for (let q = 0; q < net.length; q++) busy = Math.max(busy, Math.min(1, overlap(h - .25, end, net[q][0], net[q][1])));
+      const f = o.derssiz ? 1 : 1 - M.attendClass * busy;                       // derssiz = what if nobody had a class at that hour
+      const onCampus = busy ? (o.derssiz ? .9 * M.attendClass : 0) : M.attendClass * (next < 99 ? (last ? .9 : .9 * clamp(1 - (next - end) / 2, 0, 1)) : last ? clamp(1 - (h - last) / M.yol.kal, 0, 1) : 0);   // nobody arrives hours before the first class
+      free[i] = f; campus[i] = onCampus; busyAt[i] = busy ? 1 : 0; base[i] = D.credit[i] ? here[i] * f * .7 * D.load[i] : here[i] * f * D.load[i] * D.ease[i] * D.own[i]; own[i] = ownHour(o, c, s, h, end, b, had, last, next);
+      freeN += here[i] * f; near += here[i] * onCampus;
+    }
+    const A = { D, base, campus, own, free, busy: busyAt, like, mood: [daily, night], freeN, near, W, byType, foes: foes.length }; audiences.set(key, A); return A;
+  };
+  const facNo = new Map(M.faculties.map((f, i) => [f.id, i]));
   const fullness = o => { const p = M.sure.program[o.cat]; return p ? Math.max(.4, 1 - M.sure.kisa * Math.max(0, p.tam - o.dur)) : 1; };
   const attend = (o, c, h, v, detail) => {
     const end = h + o.dur, fit = v.fit[o.cat] ? (o.cat2 ? v.fit[o.cat] * .85 + (v.fit[o.cat2] || .3) * .15 : v.fit[o.cat]) : 0;
@@ -254,7 +303,7 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     const days = fest(c), on = e => overlap(h - .5, end, e.at, e.at + e.len) > 0; if (!o.dolu && days.some(e => e.yer === v.id && on(e))) return null;       // the festival has the place
     const themed = e => e.tema.includes(o.cat) ? 1 : e.tema.includes(o.cat2) ? .5 : 0, light = h < Math.min(19, c.sunset);
     let gain = c.bahar && light && !o.host ? v.open ? 1 + M.iyilik.acik : 1 - M.iyilik.kapali : 1; for (const { e, gap } of c.iyi) if (!e.fac) gain *= 1 + e.artis * themed(e) * (1 - gap / (M.iyilik.yakin + 1));
-    const T = c.temp(h + o.dur / 2), L = reachLen(T), hm = homeMix(c), vid = 'v:' + v.id;
+    const T = c.temp(h + o.dur / 2), L = reachLen(T), hm = mixOf(c), vid = 'v:' + v.id;
     const told = heard(o, c.date, h); let k = M.conv * told * (M.promo[o.promo] || 1) * fit * (c.weekend || c.hol ? M.cats[o.cat].weekend : 1);
     const open = v.open ? clamp((T + 8) / 22, .04, 1) * (c.snow || c.rain ? inBad(v, c.snow) : 1) : c.snow || c.rain ? inBad(v, c.snow) : 1;
     const iftar = c.ram && overlap(h, end, c.sunset - .75, c.sunset + 1) > 0 ? .25 : 1;
@@ -263,35 +312,22 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     const late = end > 22.5 ? .55 : 1;
     const paid = o.paid ? (+c.date.slice(8) >= 6 && +c.date.slice(8) <= 14 ? .75 : .55) : 1;
     k *= gain * open * iftar * fast * cuma * late * paid * (o.host ? 2 : fullness(o));   // a match everybody already knows about needs no promotion
-    const pres = presence(c), rf = {}, daily = moodOf(o, c, h, end, false), night = moodOf(o, c, h, end, true);
-    const ride = hm.sehir * Math.exp(-Math.min(...M.stops.map(s => dist(vid, s.id))) / L), dorm = hm.kiz * Math.exp(-dist(vid, 'kiz') / L) + hm.bati * Math.exp(-dist(vid, 'bati') / L);
+    const A = audience(o, c, h, end, ext, days), rf = [];
+    const ride = hm.sehir * Math.exp(-(stopNear[vid] ??= Math.min(...M.stops.map(s => dist(vid, s.id)))) / L), dorm = hm.kiz * Math.exp(-dist(vid, 'kiz') / L) + hm.bati * Math.exp(-dist(vid, 'bati') / L);
     const rHome = dorm + ride * M.yol.sehir, rFree = o.yakin ? rHome : dorm + ride * M.yol.bosgun;   // on a day without class the bus ride is only for the event; yakin = what if it were not
-    const W = {}, byType = {};                                 // willingness per faculty: persona by persona, minus who prefers the rival event
-    const eager = TYPES.map(t => { let w = want(t, o) ** 1.6; for (const e of ext) if (e.cat) w *= 1 - e.pull * M.types[t].ilgi[e.cat] / 100; for (const e of days) if (on(e) && !themed(e)) w *= 1 - e.pull * M.types[t].ilgi[e.cat] / 100; return w; });
-    // whoever is at a festival is close by, for something like it or a while after it: nobody leaves it for something else. own = what helps one class only: a day of its faculty, the week after its midterms
-    const by = days.map(e => [e, Math.exp(-dist(vid, 'v:' + e.yer) / L), h < e.at ? 0 : clamp(1 - (h - e.at - e.len) / M.yol.kal, 0, 1)]).filter(q => q[2] && (themed(q[0]) || !on(q[0]))), fun = !o.host && M.iyilik.eglence.includes(o.cat), own = s => { let f = fun && c.rahat?.[s.fac.id] && !sits(s, c) ? 1 + M.iyilik.rahat : 1; for (const { e, gap } of c.iyi) if (e.fac?.includes(s.fac.id)) f *= 1 + e.artis * themed(e) * (1 - gap / (M.iyilik.yakin + 1)); return f; };
-    // other clubs' events that day and the days around it: a student who likes several picks one, in proportion to interest (as in the shared week)
-    const foes = c.camp.length ? c.camp.filter(e => e.id !== o.self).map(e => ({ target: e.target, w: TYPES.map(t => want(t, e) * (M.promo[e.promo] || 1) * compete(e.gap, h, end, e.h, e.h + e.dur)) })) : [], some = foes.some(e => e.target && e.target !== 'all');
-    const who = s => some ? s.fac.id + foes.map(e => +inTarget(s, e.target)).join('') : s.fac.id, like = foes.length && TYPES.map(t => want(t, o) * (M.promo[o.promo] || 1));
-    const fill1 = s => { const q = who(s); if (W[q] !== undefined) return; const f = s.fac, on = foes.filter(e => inTarget(s, e.target)); let sum = 0; const l = []; for (let i = 0; i < TYPES.length; i++) { let w = (f.mix[TYPES[i]] || 0) / 100 * eager[i]; if (on.length && w) w *= like[i] / on.reduce((a, e) => a + e.w[i], like[i]); sum += w; if (detail) l.push(w); } W[q] = sum; byType[q] = l; };
-    for (const f of M.faculties) rf[f.id] = Math.exp(-dist(vid, f.id) / L);
-    let planned = 0, friends = 0, pool = 0, freeN = 0, near = 0; const byFac = {}, segOut = [], prof = {};
-    for (const s of segs) {
-      const credit = o.credit && inTarget(s, o.credit); if (!inTarget(s, o.target) && !credit) continue;
-      fill1(s); const b = blocks(s, c), here = s.n * pres; let busy = 0, last = 0, next = 99, had = 0;
-      for (const [a, e] of b) { busy = Math.max(busy, Math.min(1, overlap(h - .25, end, a, e))); if (e <= h) { last = Math.max(last, e); had += e - a; } if (a >= end) next = Math.min(next, a); }
-      for (const [a, e] of online(s, c)) busy = Math.max(busy, Math.min(1, overlap(h - .25, end, a, e)));
-      const free = o.derssiz ? 1 : 1 - M.attendClass * busy;                    // derssiz = what if nobody had a class at that hour
-      const onCampus = busy ? (o.derssiz ? .9 * M.attendClass : 0) : M.attendClass * (next < 99 ? (last ? .9 : .9 * clamp(1 - (next - end) / 2, 0, 1)) : last ? clamp(1 - (h - last) / M.yol.kal, 0, 1) : 0);   // nobody arrives hours before the first class
-      let load = 1; for (const q of c.proj) if (s.fac.id === q.fac && s.dept === q.dept && s.year === q.year) load *= 1 - q.load;
-      if (c.odev && !sits(s, c)) load *= c.odev[s.fac.id] ?? 1;                // a midterm week has its own share
-      const away = b.length ? rHome : rFree; let there = away; if (!busy) for (const [e, near, part] of by) there += joins(s, e, c) * part * Math.max(0, near - there);
-      const reach = onCampus * rf[s.fac.id] + (1 - onCampus) * there;
-      const n = credit ? here * free * .7 * load : here * free * load * ease(s, c) * own(s) * reach * W[who(s)] * k * (s.prog === 'evening' ? night : daily) * ownHour(o, c, s, h, end, b, had, last, next);
-      const fr = credit ? 0 : n * (.06 + .4 * (s.fac.mix.sosyal || 0) / 100);
-      planned += n; friends += fr; pool += here; freeN += here * free; near += here * onCampus;
-      if (detail) { const p = prof[s.fac.id] ||= { n: 0, ders: 0, sinav: 0, yer: 0, saat: 0, orada: 0 }; for (const [q, x] of [['n', 1], ['ders', free], ['sinav', load * ease(s, c)], ['yer', reach], ['saat', (s.prog === 'evening' ? night : daily) * ownHour(o, c, s, h, end, b, had, last, next)], ['orada', onCampus]]) p[q] += here * x; }   // what the faculty has of everything an audience needs
-      if (detail) { byFac[s.fac.id] = (byFac[s.fac.id] || 0) + n + fr; segOut.push([s, n + fr]); }
+    // whoever is at a festival is close by, for something like it or a while after it: nobody leaves it for something else
+    const by = days.map(e => [e, Math.exp(-dist(vid, 'v:' + e.yer) / L), h < e.at ? 0 : clamp(1 - (h - e.at - e.len) / M.yol.kal, 0, 1)]).filter(q => q[2] && (themed(q[0]) || !on(q[0])));
+    M.faculties.forEach((f, i) => { rf[i] = Math.exp(-dist(vid, f.id) / L); });
+    let planned = 0, friends = 0; const byFac = {}, segOut = [], prof = {}, { D, freeN, near } = A, { pool } = D;
+    for (let q = 0; q < D.n; q++) {
+      const onCampus = A.campus[q], away = D.blocks[q].length ? rHome : rFree; let there = away; if (by.length && !A.busy[q]) for (const [e, near, part] of by) there += joins(D.seg[q], e, c) * part * Math.max(0, near - there);
+      const reach = onCampus * rf[D.fac[q]] + (1 - onCampus) * there, credit = D.credit[q];
+      const n = credit ? A.base[q] : A.base[q] * reach * A.like[D.kind[q]] * k * A.mood[D.night[q]] * A.own[q], fr = credit ? 0 : n * D.friend[q];
+      planned += n; friends += fr;
+      if (detail) {
+        const s = D.seg[q], here = D.here[q], p = prof[s.fac.id] ||= { n: 0, ders: 0, sinav: 0, yer: 0, saat: 0, orada: 0 }; byFac[s.fac.id] = (byFac[s.fac.id] || 0) + n + fr; segOut.push([s, n + fr]);
+        p.n += here; p.ders += here * A.free[q]; p.sinav += here * (D.load[q] * D.ease[q]); p.yer += here * reach; p.saat += here * (A.mood[D.night[q]] * A.own[q]); p.orada += here * onCampus;      // what the faculty has of everything an audience needs
+      }
     }
     let walkin = 0;
     if (h < 20 && (!o.target || o.target === 'all')) {
@@ -303,7 +339,7 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     // wet = people in bad weather, air = what its chance leaves of the worth of this place: the same mean over good and bad days as over the worlds
     const dry = people * worth(fill, c), wet = c.risk ? Math.min(v.cap, demand * inBad(v, c.cold)) : people, air = c.risk && dry ? (wet * worth(wet / v.cap, c) / dry) ** c.risk : 1;
     const r = { date: c.date, h, v, people, demand, fill, cap: v.cap, wet, air, score: dry * air };
-    if (detail) Object.assign(r, { planned, friends, walkin, pool, free: freeN / (pool || 1), near, byFac, segOut, prof, byType, W, who, foes: foes.length, ext, T, open, iftar, cuma, late, heard: told, credit: !!o.credit, c, L });
+    if (detail) Object.assign(r, { planned, friends, walkin, pool, free: freeN / (pool || 1), near, byFac, segOut, prof, byType: A.byType, W: A.W, who: D.who, foes: A.foes, ext, T, open, iftar, cuma, late, heard: told, credit: !!o.credit, c, L });
     return r;
   };
   // What every helpful day does to an event at r: [{ tur, e, gap, n }], n = people more (or fewer) than without it. tur: gun = theme day, senlik = big campus day, rahat = the week after midterms, bahar = first warm days
@@ -354,18 +390,19 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
   };
 
   /* ---------- one week, many events ---------- */
-  const groupOf = s => s.fac.id + (s.dept ? ':' + s.dept : ''), GROUPS = [...new Set(segs.map(groupOf))], groupSeg = GROUPS.map(g => segs.find(s => groupOf(s) === g)), TN = TYPES.length;
+  const groupOf = s => s.fac.id + (s.dept ? ':' + s.dept : ''), GROUPS = [...new Set(segs.map(groupOf))], groupSeg = GROUPS.map(g => segs.find(s => groupOf(s) === g)), groupNo = segs.map(s => GROUPS.indexOf(groupOf(s))), TN = TYPES.length;
   let slotCache = {};
   // One event at one place and hour, with the audience split by group of students and student type
   const cut = (o, c, h, v) => {
     const x = attend(o, c, h, v, true), D = new Float64Array(GROUPS.length * TN); if (!x) return null;
-    for (const [s, n] of x.segOut) { const g = GROUPS.indexOf(groupOf(s)), w = x.byType[x.who(s)], sum = x.W[x.who(s)] || 1; for (let t = 0; t < TN; t++) D[g * TN + t] += n * w[t] / sum; }
+    for (const [s, n] of x.segOut) { const g = groupNo[s.i], q = x.who(s), w = x.byType[q], sum = x.W[q] || 1; for (let t = 0; t < TN; t++) D[g * TN + t] += n * w[t] / sum; }
     const cells = []; D.forEach((n, i) => n > .001 && cells.push([i / TN | 0, i % TN, n]));
     return { date: c.date, h, v, dur: o.dur, cap: x.cap, score: x.score, air: x.air, alone: x.people, walkin: x.walkin, cells, off: c.weekend || c.hol ? 1 - M.haftaici : 1 };
   };
   // Every sensible place and hour for one event, with the audience split by group of students and student type
   const slotsFor = (o, from, days, sc) => {
     const key = JSON.stringify([o.cat, o.target, o.dur, o.promo, o.env, o.fixed, o.duyuru, from, days, sc, place]); if (slotCache[key]) return slotCache[key];
+    { const l = Object.keys(slotCache); if (l.length > 40) for (const k of l.slice(0, 20)) delete slotCache[k]; }      // about 5 MB each
     const all = [];
     for (let d = 0; d < days; d++) { const c = day(addDays(from, d), sc); for (let h = 9; h + o.dur <= 23; h += .5) for (const v of M.venues) { const r = attend(o, c, h, v); if (r && r.people >= 1) all.push([r, c]); } }
     all.sort((a, b) => b[0].score - a[0].score);
@@ -386,15 +423,16 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     }
     const rate = (a, b) => compete(a.day - b.day, a.h, a.end, b.h, b.end), sameHall = (a, b) => a.hall === b.hall && a.day === b.day && clash(a.h, a.end, b.h, b.end);
     // people at event i when the others stand where sel says; a student who likes several picks one, in proportion to interest
-    const ks = new Float64Array(n);
+    const ks = new Float64Array(n), pulls = Array(n);
     const raw = (sel, i) => {
-      const me = sel[i]; if (!me) return 0; let sum = me.walkin; const { D } = me, { like } = ev[i];
-      for (let j = 0; j < n; j++) ks[j] = j !== i && sel[j] ? rate(me, sel[j]) : 0;
-      for (let c = 0; c < C; c++) { if (!D[c]) continue; let all = like[c]; for (let j = 0; j < n; j++) if (ks[j]) all += ks[j] * ev[j].pull[c]; sum += D[c] * like[c] / all; }
+      const me = sel[i]; if (!me) return 0; let sum = me.walkin, m = 0; const { D } = me, { like } = ev[i];
+      for (let j = 0; j < n; j++) if (j !== i && sel[j]) { const k = rate(me, sel[j]); if (k) { ks[m] = k; pulls[m++] = ev[j].pull; } }
+      for (let c = 0; c < C; c++) { const d = D[c]; if (!d) continue; const l = like[c]; let all = l; for (let q = 0; q < m; q++) all += ks[q] * pulls[q][c]; sum += d * l / all; }
       return sum;
     };
     const people = (sel, i) => sel[i] ? Math.min(raw(sel, i), sel[i].cap) : 0;
-    return { ev, rate, sameHall, raw, people };
+    const tops = new Map(), alone = s => { let t = tops.get(s); if (t === undefined) { t = s.walkin; for (let c = 0; c < C; c++) t += s.D[c]; tops.set(s, t = Math.min(t, s.cap)); } return t; };      // without any other event
+    return { ev, rate, sameHall, raw, people, alone };
   };
   // list = [{ id, ad, cat, target, dur, promo, fixed? }]. Returns every event twice: planned by its club alone, and planned together.
   // In the shared plan no club may lose more than M.fair of the people it would get on its own.
@@ -406,7 +444,7 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
   // The same in steps, so that a page can keep working: yields nothing, returns the week
   const weekSteps = function* (list, from, days = 7, sc = {}, old = null) {
     const ev = list.map(e => { const o = eventOf(e); return { o, aims: aims(o), slots: slotsFor(o, from, days, sc) }; }), n = ev.length;
-    const { rate, sameHall, raw, people } = crowd(ev, from);
+    const { rate, sameHall, raw, people, alone } = crowd(ev, from);
     const report = (sel, i) => {
       const me = sel[i]; if (!me) return null; const got = people(sel, i); let rival = null, lost = 0;
       for (let j = 0; j < n; j++) if (j !== i && sel[j]) { const l = people(sel.map((x, q) => q === j ? null : x), i) - got; if (l > lost) { lost = l; rival = j; } }
@@ -416,9 +454,16 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     // each club takes its own best free hall, in the order they signed up (fixed events first), without knowing about the other audiences
     const solo = ev.map(() => null), pinned = i => ev[i].slots.length === 1 ? 0 : 1, first = ev.map((_, i) => i).sort((a, b) => pinned(a) - pinned(b)); first.forEach(i => { const e = ev[i]; solo[i] = e.slots.find(s => free(solo, i, s)) || null; });
     const safe = (sel, i) => sel[i] ? people(sel, i) * sel[i].air : 0, floor = solo.map((_, i) => safe(solo, i) * (1 - M.fair)), fair = sel => sel.every((_, i) => safe(sel, i) >= floor[i] - 1e-6);      // counted with the weather each place has to fear
-    const value = sel => { let v = 0; for (let i = 0; i < n; i++) if (sel[i]) { const m = people(sel, i); v += m * (.8 + .2 * Math.min(1, m / sel[i].cap / .5)) * sel[i].off * sel[i].air - 5 * Math.max(0, floor[i] - m * sel[i].air - 1e-6); } return v; };
+    const part = (s, m, i) => m * (.8 + .2 * Math.min(1, m / s.cap / .5)) * s.off * s.air - 5 * Math.max(0, floor[i] - m * s.air - 1e-6);
+    const value = sel => { let v = 0; for (let i = 0; i < n; i++) if (sel[i]) v += part(sel[i], people(sel, i), i); return v; };
     // best place for event i while the others stay; returns whether it moved
-    const settle = (sel, i, slots = ev[i].slots) => { const old = sel[i]; let bs = old, bv = old ? value(sel) + 1e-6 : -1e9; for (const s of slots) if (s !== old && free(sel, i, s)) { sel[i] = s; const v = value(sel); if (v > bv) { bv = v; bs = s; } } sel[i] = bs; return bs !== old; };
+    const settle = (sel, i, slots = ev[i].slots) => {
+      const old = sel[i]; let bs = old, bv = old ? value(sel) + 1e-6 : -1e9;
+      sel[i] = null; const rest = sel.map((s, j) => s && part(s, people(sel, j), j));      // the others without this event: right for all that do not compete with it
+      let most = 1e-6; for (const m of rest) if (m) most += m;      // other events only take people away, so a place cannot be worth more than this and its own best case
+      for (const s of slots) if (s !== old && most + part(s, alone(s), i) > bv && free(sel, i, s)) { sel[i] = s; let v = 0; for (let j = 0; j < n; j++) if (sel[j]) v += j !== i && !rate(sel[j], s) ? rest[j] : part(sel[j], people(sel, j), j); if (v > bv) { bv = v; bs = s; } }
+      sel[i] = bs; return bs !== old;
+    };
     const improve = sel => { for (let round = 0, moved = true; moved && round < 8; round++) { moved = false; for (let i = 0; i < n; i++) moved = settle(sel, i) || moved; } return sel; };
     // a wanted hall may be taken: take it anyway and find the other event a new place, if both together gain
     const push = sel => {
@@ -617,11 +662,12 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     for (let j = 0; j < 80 && least; j++) { const l = S.map(s => j || tag ? redraw(s.key + tag + (j ? '.' + j : '')) : made.get(s)), wrong = told.reduce((a, b) => { const n = busy(l, b.now, b.dur); return a + b.than.reduce((x, t) => x + Math.max(0, n - busy(l, t, b.dur) - .01), 0); }, 0); if (wrong < least) { least = wrong; best = S.map((s, i) => [s, l[i]]); } }
     fitted.set(fac + tag, best); return best;
   };
-  const tellHours = list => { M.bos = list; fitted.clear(); for (const [s, p] of made) s.plan = p; for (const f of new Set(list.map(b => b.fac))) for (const [s, p] of fitPlans(f, '')) s.plan = p; };
+  const tellHours = list => { forget(); M.bos = list; fitted.clear(); for (const [s, p] of made) s.plan = p; for (const f of new Set(list.map(b => b.fac))) for (const [s, p] of fitPlans(f, '')) s.plan = p; };
   // Weeks somebody confirmed stay where they are: sure = 1 for all weeks of a faculty, or a list with one flag per week.
   // Calendar entries with a made-up date (nobody has announced the day): a match can still move by a day, a concert or a big campus day by a week
   const certain = (sure, i) => sure === 1 || !!sure?.[i], madeUp = e => (e.src === 'tahmin' || e.src === 'örnek') && !e.kesin, stepOf = e => e.tur === 'mac' ? 1 : 7;
   const world = (k, f, traffic = null) => {
+    noticeBase();
     const r = rng('dunya' + k), U = M.sapma, undo = [], keepFlow = flowCache, keepHelp = helpCache, before = sky;
     const w = (s, q = r) => (1 + s) ** (2 * q() - 1), set = (o, key, v) => { undo.push([o, key, o[key]]); o[key] = v; }, move = (o, s, keys = Object.keys(o)) => { for (const q of keys) set(o, q, Array.isArray(o[q]) ? o[q].map(v => v * w(s)) : o[q] * w(s)); };
     move(M, U.conv, ['conv']); move(M, U.devam, ['attendClass']); move(M.yol, U.yol); move(M.rival, U.rakip); move(M.haber, U.haber, ['gun', 'evde']); move(M.ugrak, U.ugrak); move(M.stant, U.stant, ['dur', 'konus', 'brosur', 'davet']); set(M.stant, 'unutma', 1 - (1 - M.stant.unutma) * w(U.stant));
@@ -646,8 +692,8 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     if (U.program) for (const f of new Set(M.bos.map(b => b.fac))) for (const [s, p] of fitPlans(f, '#' + k)) s.plan = p;      // undone with the line above
     move(M.seans, U.seans, ['ayni', 'gun']); set(M.seans, 'gec', Math.min(1, M.seans.gec * w(U.seans)));
     move(M.yagis, U.yagis, ['isabet', 'firtina']); move(M.yedek, U.yedek, ['bilen', 'yagmur']); move(M.stant, U.stant, ['alisk', 'yine']); move(M.vize, U.donem, ['free']); { const q = rng('sure' + k); set(M, 'sure', { ...M.sure, kisa: M.sure.kisa * w(U.sure, q) }); }   // new estimates are drawn last, so that the trials so far stay the same
-    flowCache = {}; helpCache = {}; calm = traffic; trial = true; sky = k * .6180339887 % 1;     // spreads evenly: a chance of 20% comes true in 20 of 100 worlds
-    try { return f(); } finally { calm = null; trial = false; sky = before; while (undo.length) { const [o, q, v] = undo.pop(); o[q] = v; } flowCache = keepFlow; helpCache = keepHelp; }
+    forget(); flowCache = {}; helpCache = {}; calm = traffic; trial = true; sky = k * .6180339887 % 1;     // spreads evenly: a chance of 20% comes true in 20 of 100 worlds
+    try { return f(); } finally { forget(); calm = null; trial = false; sky = before; while (undo.length) { const [o, q, v] = undo.pop(); o[q] = v; } flowCache = keepFlow; helpCache = keepHelp; }
   };
   // How well every slot of list holds up in the M.sapma.sec worlds that choose: the geometric mean of its score, in which a bad world weighs more than a good one
   const NEAR = .85;                               // an option whose estimate is lower than this share of the best one never wins
@@ -758,10 +804,11 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
   };
   // Runs f as if the answer to question q were `to`, for sure
   const given = (q, to, f) => {
+    noticeBase();
     const undo = [], set = (o, key, v) => { undo.push([o, key, o[key]]); o[key] = v; }, keep = [flowCache, helpCache];
     if (q.tur === 'tarih') { set(q.e, 'date', to); set(q.e, 'kesin', 1); } else { const P = M[q.tur], l = P.hafta[q.f]; set(P.kesin, q.f, l.map((_, i) => i === q.i || certain(P.kesin[q.f], i))); set(P.hafta, q.f, l.map((d, i) => i === q.i ? to : d)); }
     if (q.tur !== 'odev') flowCache = {}; helpCache = {};
-    try { return f(); } finally { [flowCache, helpCache] = keep; while (undo.length) { const [o, key, v] = undo.pop(); o[key] = v; } }
+    forget(); try { return f(); } finally { forget(); [flowCache, helpCache] = keep; while (undo.length) { const [o, key, v] = undo.pop(); o[key] = v; } }
   };
   // Which guess behind the event at r is worth confirming? For every answer the best plan is found on the estimates, chosen in the worlds that choose and compared with r in the worlds that judge, always as if that answer were known.
   // plan.mine = the organiser's own choice, if r is a change we advise: an answer that makes it about as good as anything else is worth knowing before moving, and then the answer has stays = 1.
@@ -892,21 +939,24 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     yield out;
   };
 
+  // Remembers f(a, b)
+  const byPair = f => { const m = new Map(); return (a, b) => { let q = m.get(a); if (!q) m.set(a, q = new Map()); let r = q.get(b); if (r === undefined) q.set(b, r = f(a, b)); return r; }; };
   // Who walks past the sites of one day, by half hour and class: t = everybody, w = less those on the way to class, who do not stop. on = the sites on a route, used = walkers of every route
-  const passers = (list, sites, on, used) => {
-    const S = segs.length, r = {}; for (const i of sites) r[i] = { t: new Float32Array(SLOTS * S), w: new Float32Array(SLOTS * S) };
+  // old = an earlier answer that nobody needs any more: its memory is used again
+  const passers = (list, sites, on, used, old) => {
+    const S = segs.length, r = old || {}; if (old) for (const i of sites) { old[i].t.fill(0); old[i].w.fill(0); } else for (const i of sites) r[i] = { t: new Float32Array(SLOTS * S), w: new Float32Array(SLOTS * S) };
     for (const [h, a, b, n, dir, s] of list) {
       const sl = slotOf(h); if (sl < 0 || sl >= SLOTS || n < .01) continue; const q = on(a, b); if (!q.length) continue;
-      const s2 = clamp(sl + (dir === 'gel' ? -1 : 1), 0, SLOTS - 1) * S + s.i, s1 = sl * S + s.i, m = n * HURRY[dir]; used.set(q, (used.get(q) || 0) + n);
-      for (const i of q) { const o = r[i]; if (!o) continue; o.t[s1] += n * .68; o.t[s2] += n * .32; o.w[s1] += m * .68; o.w[s2] += m * .32; }
+      const s2 = clamp(sl + (dir === 'gel' ? -1 : 1), 0, SLOTS - 1) * S + s.i, s1 = sl * S + s.i, m = n * HURRY[dir], n1 = n * .68, n2 = n * .32, m1 = m * .68, m2 = m * .32; used.set(q, (used.get(q) || 0) + n);
+      for (let k = 0; k < q.length; k++) { const o = r[q[k]]; if (!o) continue; const { t, w } = o; t[s1] += n1; t[s2] += n2; w[s1] += m1; w[s2] += m2; }
     }
     return r;
   };
   // Every stand of all in the worlds from first on, n of them, each as if it were the only one. X = people it brings; per class of students, one row per world: G = its part in X, R = share of the class that walks past.
   // Returns for every event the free seats, habit and rest in every world (M.stant.alisk and yine), as = the first event it is a session of, and link(i, j) = share of the walkers at j whose way leads past i too. Yields after every world
   const tryStands = function* (list, all, first, n, sc) {
-    const S = segs.length, keep = list.map(({ o, r }) => worthOf(o, r, sc).keep), sites = [...new Set(all.map(b => b.i))], via = {}, used = new Map(), links = {}, traffic = trafficOf(list.filter(({ o }) => !o.target || o.target === 'all').map(({ o, r }) => [r.date, o.cat]), sc);
-    const on = (a, b) => via[a + '|' + b] ||= (() => { const s = new Set(path(a, b)); return sites.filter(i => s.has(i)); })();
+    const S = segs.length, keep = list.map(({ o, r }) => worthOf(o, r, sc).keep), sites = [...new Set(all.map(b => b.i))], used = new Map(), kept = {}, links = {}, traffic = trafficOf(list.filter(({ o }) => !o.target || o.target === 'all').map(({ o, r }) => [r.date, o.cat]), sc);
+    const on = byPair((a, b) => { const s = new Set(path(a, b)); return sites.filter(i => s.has(i)); });
     const link = (i, j) => links[i + '|' + j] ??= (() => { let a = 0, t = 0; for (const [q, m] of used) if (q.includes(j)) { t += m; if (q.includes(i)) a += m; } return t ? a / t : 0; })();
     const habit = [], rest = [], ev = list.map(({ o }) => ({ room: [], habit, rest, link, as: list.findIndex(q => q.o === o) })), groups = {}, spans = {}, places = {}, lead = new Set();
     for (const b of all) {                        // stands that differ only in their helpers meet the same classes
@@ -916,15 +966,15 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
     for (let k = 0; k < n; k++) {
       world(first + k, () => {
         const went = {}, W = list.map(({ o, r }, e) => { const w = worthOf(o, r, sc, keep[e]); ev[e].room.push(Math.max(0, r.v.cap - w.demand)); return w; }); habit.push(Math.min(1, M.stant.alisk)); rest.push(Math.min(1, M.stant.yine));
-        for (const date in places) went[date] = passers(trips(day(date, sc)), places[date], on, used);
+        for (const date in places) went[date] = kept[date] = passers(trips(day(date, sc)), places[date], on, used, kept[date]);
         for (const { date, i, from, to, R } of Object.values(spans)) { const { t } = went[date][i], pres = presence(day(date, sc)); for (let c = 0; c < S; c++) { let m = 0; for (let s = slotOf(from); s < slotOf(to); s++) m += t[s * S + c]; R[k * S + c] = Math.min(1, m / (segs[c].n * pres)); } }
         for (const g of Object.values(groups)) {
-          const { e, date } = g[0], { o, r } = list[e], cd = day(date, sc), worth = W[e].lift * M.stant.unutma ** dayDiff(date, r.date), like = segs.map(s => inTarget(s, o.target) ? interest(s.fac, o.cat) / 100 : 0), gain = segs.map((s, c) => like[c] * (W[e].gain.get(s) || 0)), at = {};
+          const { e, date } = g[0], { o, r } = list[e], cd = day(date, sc), worth = W[e].lift * M.stant.unutma ** dayDiff(date, r.date), like = Float64Array.from(segs, s => inTarget(s, o.target) ? interest(s.fac, o.cat) / 100 : 0), gain = Float64Array.from(segs, (s, c) => like[c] * (W[e].gain.get(s) || 0)), at = {};
           for (const b of g) {
             const { w } = went[date][b.i]; let x = 0;
             for (let s = slotOf(b.from); s < slotOf(b.to); s++) {
-              const [h, v] = at[b.i * SLOTS + s] ||= (() => { let h = 0, v = 0; for (let c = 0; c < S; c++) { const m = w[s * S + c]; h += m * like[c]; v += m * gain[c]; } return [h, v]; })(); if (!h) continue;
-              const met = reach(h * M.stant.dur * linger(cd, hourOf(s)), b.p) / h; x += met * v; if (lead.has(b)) for (let c = 0; c < S; c++) b.G[k * S + c] += met * w[s * S + c] * gain[c];
+              const o0 = s * S, [h, v] = at[b.i * SLOTS + s] ||= (() => { let h = 0, v = 0; for (let c = 0; c < S; c++) { const m = w[o0 + c]; if (m) { h += m * like[c]; v += m * gain[c]; } } return [h, v]; })(); if (!h) continue;
+              const met = reach(h * M.stant.dur * linger(cd, hourOf(s)), b.p) / h; x += met * v; if (lead.has(b)) { const { G } = b, g0 = k * S; for (let c = 0; c < S; c++) { const m = w[o0 + c]; if (m) G[g0 + c] += met * m * gain[c]; } }
             }
             b.X[k] = x * worth;
           }
@@ -1067,5 +1117,5 @@ globalThis.createEngine = (M, MAP, TT = globalThis.TIMETABLE || []) => {
   };
   const interest = (f, cat) => TYPES.reduce((a, t) => a + (f.mix[t] || 0) * M.types[t].ilgi[cat], 0) / 100;
   const campusCount = date => { const c = day(date); return segs.reduce((a, s) => a + s.n, 0) * presence(c); };
-  return { SLOTS, N, X, Y, rng, homeMix, stopSplit, hourOf, slotOf, segs, day, presence, addDays, dayDiff, parse, sunset, flow, trips, attend, heard, announceBy, hourCost, toll, planEvent, planWeek, prepareWeek, planStand, safeStand, betterDay, trustEvent, trustWeek, weekLengths, safeStands, announce, lengths, askFirst, questions, given, certain, madeUp, tellHours, ownDate, trustOwn, pair, second, trustSecond, backup, world, grow, interest, campusCount, place, setPlace, dist, path, markName, xy, CATS, TYPES, blocks, online, inTarget, classLoad, segmentsAt, nearest, examOf, ease, sitting, dues, helps, joins, fest, after, resetFlow: () => { flowCache = {}; slotCache = {}; noticeCache = {}; helpCache = {}; } };
+  return { SLOTS, N, X, Y, rng, homeMix, stopSplit, hourOf, slotOf, segs, day, sceneOf, presence, addDays, dayDiff, parse, sunset, flow, trips, attend, heard, announceBy, hourCost, toll, planEvent, planWeek, prepareWeek, planStand, safeStand, betterDay, trustEvent, trustWeek, weekLengths, safeStands, announce, lengths, askFirst, questions, given, certain, madeUp, tellHours, ownDate, trustOwn, pair, second, trustSecond, backup, world, grow, interest, campusCount, place, setPlace, dist, path, markName, xy, CATS, TYPES, blocks, online, inTarget, classLoad, segmentsAt, nearest, examOf, ease, sitting, dues, helps, joins, fest, after, resetFlow: () => { forget(); flowCache = {}; slotCache = {}; noticeCache = {}; noticeList = null; helpCache = {}; } };
 };
